@@ -30,10 +30,16 @@ public static class TileNames
 public class ArenaLayout
 {
     /// <summary>The layout of <paramref name="tiles"/> and <paramref name="spoutValves"/>, each comma separated; either empty is refused.</summary>
-    public ArenaLayout(string tiles, string spoutValves)
+    public ArenaLayout(string tiles, string spoutValves) : this(tiles, spoutValves, null)
+    {
+    }
+
+    /// <summary>The layout as above, with each tile's centre on the floor (<paramref name="centresCm"/>, {x, y} in cm; null for none).</summary>
+    public ArenaLayout(string tiles, string spoutValves, IDictionary<string, double[]> centresCm)
     {
         Tiles = TileNames.Split(tiles);
         SpoutValves = TileNames.Split(spoutValves);
+        CentresCm = centresCm == null ? new Dictionary<string, double[]>() : new Dictionary<string, double[]>(centresCm);
         if (Tiles.Count == 0) throw new InvalidOperationException("The rig's LED arena tiles are unset: map them from rig.yml's ledArena.main.tiles.");
         if (SpoutValves.Count == 0) throw new InvalidOperationException("The rig's LED arena spout tiles are unset: map them from rig.yml's ledArena.main.spoutTiles.");
     }
@@ -43,6 +49,10 @@ public class ArenaLayout
 
     /// <summary>Gets the valves spoutTiles names a tile for (left, right).</summary>
     public IList<string> SpoutValves { get; private set; }
+
+    /// <summary>Gets each tile's centre on the arena's floor, {x, y} in cm from its lower left corner (rig.yml's xCm, yCm), for
+    /// ArenaCoordinates; empty when the layout was given only names (CheckTaskAtGo's).</summary>
+    public IDictionary<string, double[]> CentresCm { get; private set; }
 
     /// <summary>Gets the tiles as one comma-separated list, for an operator's Tiles property.</summary>
     public string TileList { get { return string.Join(",", Tiles); } }
@@ -63,10 +73,11 @@ public class ArenaLayout
     }
 }
 
-/// <summary>The arena's names from its rig.yml entry (LedArena-Main): its tiles, in rig.yml's order, and the valves its spoutTiles
-/// names, as an <see cref="ArenaLayout"/> whose TileList and SpoutValveList main.bonsai maps onto TileMapper and CheckTaskAtGo.</summary>
+/// <summary>The arena's names from its rig.yml entry (LedArena-Main): its tiles, in rig.yml's order, with their centres in cm,
+/// and the valves its spoutTiles names, as an <see cref="ArenaLayout"/> whose TileList and SpoutValveList main.bonsai maps onto
+/// TileMapper and CheckTaskAtGo, and whose CentresCm LivePositions reads.</summary>
 [Combinator]
-[Description("The LED arena's tile names and spoutTiles valves from its rig.yml entry (LedArena-Main), as an ArenaLayout: TileList and SpoutValveList, comma separated, for TileMapper's Tiles and CheckTaskAtGo's Tiles and SpoutValves. An entry with no tiles or no spoutTiles is refused.")]
+[Description("The LED arena's tile names, their centres (xCm, yCm) and spoutTiles valves from its rig.yml entry (LedArena-Main), as an ArenaLayout: TileList and SpoutValveList, comma separated, for TileMapper's Tiles and CheckTaskAtGo's Tiles and SpoutValves; CentresCm for LivePositions. An entry with no tiles or no spoutTiles is refused.")]
 [WorkflowElementCategory(ElementCategory.Transform)]
 public class ArenaNames
 {
@@ -79,7 +90,8 @@ public class ArenaNames
     public static ArenaLayout Layout(LedArena arena)
     {
         return new ArenaLayout(arena.Tiles == null ? "" : string.Join(",", arena.Tiles.Keys),
-            arena.SpoutTiles == null ? "" : string.Join(",", arena.SpoutTiles.Keys));
+            arena.SpoutTiles == null ? "" : string.Join(",", arena.SpoutTiles.Keys),
+            arena.Tiles == null ? null : arena.Tiles.ToDictionary(t => t.Key, t => new[] { t.Value.XCm, t.Value.YCm }));
     }
 }
 

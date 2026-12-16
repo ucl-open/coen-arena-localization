@@ -1,0 +1,141 @@
+using Bonsai;
+using Bonsai.Harp;
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq;
+using System.Reactive.Linq;
+
+/// <summary>
+/// The overhead camera's pixels as arena cm, fitted once from the tile map: each tile's centroid in pixels (TileMap) against
+/// its centre in cm (rig.yml's ledArena.main tiles' xCm, yCm). The fit is affine, by least squares: exact for a camera looking
+/// straight down with no lens distortion, which takes in its scale, rotation, the image's y running down, and a skew; any
+/// perspective or lens distortion is left as error, RmsErrorCm at the tile centres. Refuses fewer than three tiles with a
+/// centre, or tiles all in one line.
+/// </summary>
+public class ArenaCoordinates
+{
+    readonly double meanX, meanY, meanXCm, meanYCm;
+    readonly double ax, bx, ay, by;   // cm = mean cm + a (x - mean x) + b (y - mean y), for x cm and y cm
+
+    ArenaCoordinates(double meanX, double meanY, double meanXCm, double meanYCm, double ax, double bx, double ay, double by)
+    {
+        this.meanX = meanX;
+        this.meanY = meanY;
+        this.meanXCm = meanXCm;
+        this.meanYCm = meanYCm;
+        this.ax = ax;
+        this.bx = bx;
+        this.ay = ay;
+        this.by = by;
+    }
+
+    /// <summary>Gets the root mean square distance, in cm, from each tile's centre to where the fit puts its centroid.</summary>
+    public double RmsErrorCm { get; private set; }
+
+    /// <summary>Gets how many tiles the fit used: those of the map with a centre.</summary>
+    public int TileCount { get; private set; }
+
+    /// <summary>The fit of <paramref name="map"/>'s tile centroids to <paramref name="centresCm"/> (each tile's {x, y} in cm);
+    /// throws naming the problem when it cannot be made.</summary>
+    public static ArenaCoordinates Fit(TileMap map, IDictionary<string, double[]> centresCm)
+    {
+        if (map == null) throw new ArgumentNullException("map");
+        if (centresCm == null) throw new ArgumentNullException("centresCm");
+        var pairs = map.Tiles.Where(centresCm.ContainsKey).Select(t => new { Region = map.Region(t), Cm = centresCm[t] }).ToList();
+        if (pairs.Count < 3) throw new InvalidOperationException(string.Format("ArenaCoordinates: {0} mapped tile(s) have a centre in rig.yml's ledArena.main tiles (xCm, yCm); the camera's pixels need three to become cm.", pairs.Count));
+        double mx = pairs.Average(p => p.Region.CentroidX), my = pairs.Average(p => p.Region.CentroidY);
+        double mu = pairs.Average(p => p.Cm[0]), mv = pairs.Average(p => p.Cm[1]);
+        double sxx = 0, sxy = 0, syy = 0, sxu = 0, syu = 0, sxv = 0, syv = 0;
+        foreach (var p in pairs)
+        {
+            double x = p.Region.CentroidX - mx, y = p.Region.CentroidY - my, u = p.Cm[0] - mu, v = p.Cm[1] - mv;
+            sxx += x * x; sxy += x * y; syy += y * y;
+            sxu += x * u; syu += y * u; sxv += x * v; syv += y * v;
+        }
+        var det = sxx * syy - sxy * sxy;
+        if (!(det > 1e-9 * (sxx + syy) * (sxx + syy))) throw new InvalidOperationException("ArenaCoordinates: the mapped tiles' centroids lie in one line, so the camera's pixels cannot become cm: check the tile map (Settings_TileMap).");
+        var fit = new ArenaCoordinates(mx, my, mu, mv, (syy * sxu - sxy * syu) / det, (sxx * syu - sxy * sxu) / det, (syy * sxv - sxy * syv) / det, (sxx * syv - sxy * sxv) / det);
+        fit.TileCount = pairs.Count;
+        double squares = 0;
+        foreach (var p in pairs)
+        {
+            double xCm, yCm;
+            fit.ToCm(p.Region.CentroidX, p.Region.CentroidY, out xCm, out yCm);
+            squares += (xCm - p.Cm[0]) * (xCm - p.Cm[0]) + (yCm - p.Cm[1]) * (yCm - p.Cm[1]);
+        }
+        fit.RmsErrorCm = Math.Sqrt(squares / pairs.Count);
+        return fit;
+    }
+
+    /// <summary>The point (<paramref name="x"/>, <paramref name="y"/>) in the camera's pixels as arena cm; NaN for NaN.</summary>
+    public void ToCm(double x, double y, out double xCm, out double yCm)
+    {
+        xCm = meanXCm + ax * (x - meanX) + bx * (y - meanY);
+        yCm = meanYCm + ay * (x - meanX) + by * (y - meanY);
+    }
+}
+
+/// <summary>Where the mouse is now, for Rig Control's live panel: each public field is a metric of the same name
+/// (main.bonsai's Status reports them by name with ReportTrialMetrics), so a new metric is a field here and its name there.</summary>
+public class LivePosition
+{
+    public string mouseTile = "";            // the tile the mouse is on; empty on none, before the map, or not found
+    public double mouseXCm = double.NaN;     // across the arena, in cm from its lower left corner (rig.yml's xCm); NaN when not found
+    public double mouseYCm = double.NaN;     // up the arena, in cm (rig.yml's yCm); NaN when not found
+    public bool inStartZone;                 // the row's inStartZone: the mouse has dwelt in the trial's start tile
+
+    /// <summary>The members main.bonsai's Status reports, in order: every public field.</summary>
+    public const string Metrics = "mouseTile,mouseXCm,mouseYCm,inStartZone";
+
+    /// <summary>The live position of one position row, with the map and fit as they are now (either null: no tile, no cm).</summary>
+    public static LivePosition Of(PositionRow row, TileMap map, ArenaCoordinates coordinates)
+    {
+        var live = new LivePosition { inStartZone = row.inStartZone };
+        if (!row.found) return live;
+        if (map != null) live.mouseTile = map.TileAt(row.xPixels, row.yPixels);
+        if (coordinates != null) coordinates.ToCm(row.xPixels, row.yPixels, out live.mouseXCm, out live.mouseYCm);
+        return live;
+    }
+}
+
+[Combinator]
+[Description("Where the mouse is now, a few times a second for Rig Control's live panel (not every frame): the first position row at or after each IntervalSeconds of Harp time, as a LivePosition (its tile by the tile map, its place in arena cm by ArenaCoordinates, fitted once the map and the arena's tile centres are in, and inStartZone). Inputs: StartZone's rows, the tile map and the arena's layout (ArenaNames, with each tile's centre). A tile map that cannot give cm stops the workflow, naming why.")]
+[WorkflowElementCategory(ElementCategory.Combinator)]
+public class LivePositions
+{
+    public LivePositions()
+    {
+        IntervalSeconds = 0.25;
+    }
+
+    [Description("The Harp time between two live positions, in seconds, above 0 (0.25: four a second).")]
+    public double IntervalSeconds { get; set; }
+
+    public IObservable<LivePosition> Process(IObservable<Timestamped<PositionRow>> rows, IObservable<TileMap> map, IObservable<ArenaLayout> layout)
+    {
+        return Observable.Defer(() =>
+        {
+            if (!(IntervalSeconds > 0) || double.IsInfinity(IntervalSeconds)) throw new InvalidOperationException("LivePositions: IntervalSeconds " + IntervalSeconds + " must be a number above 0.");
+            var interval = IntervalSeconds;
+            TileMap latestMap = null;
+            ArenaLayout latestLayout = null;
+            ArenaCoordinates coordinates = null;
+            var next = double.NegativeInfinity;
+            Action fit = () =>
+            {
+                if (latestMap != null && latestLayout != null && coordinates == null) coordinates = ArenaCoordinates.Fit(latestMap, latestLayout.CentresCm);
+            };
+            var mapped = map.Do(m => { latestMap = m; coordinates = null; fit(); }).IgnoreElements().Select(_ => default(LivePosition));
+            var laid = layout.Do(l => { latestLayout = l; coordinates = null; fit(); }).IgnoreElements().Select(_ => default(LivePosition));
+            var live = rows.Where(row =>
+            {
+                if (row.Seconds < next) return false;
+                next = row.Seconds + interval;
+                return true;
+            }).Select(row => LivePosition.Of(row.Value, latestMap, coordinates));
+            // The map and layout only set the latest; the live positions end with the rows.
+            return live.Publish(l => Observable.Merge(l, mapped.TakeUntil(l.LastOrDefaultAsync()), laid.TakeUntil(l.LastOrDefaultAsync())));
+        });
+    }
+}

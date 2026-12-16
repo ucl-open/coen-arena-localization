@@ -196,14 +196,15 @@ public class TileMapperTests
             LedCount = 6,
             Tiles = new Dictionary<string, CoenRigs.Rigs.LedTile>
             {
-                { "north", new CoenRigs.Rigs.LedTile { FirstLed = 0, LedCount = 2 } },
-                { "south", new CoenRigs.Rigs.LedTile { FirstLed = 2, LedCount = 4 } },
+                { "north", new CoenRigs.Rigs.LedTile { FirstLed = 0, LedCount = 2, XCm = 10, YCm = 30 } },
+                { "south", new CoenRigs.Rigs.LedTile { FirstLed = 2, LedCount = 4, XCm = 10, YCm = 5 } },
             },
             SpoutTiles = new Dictionary<string, string> { { "left", "north" }, { "right", "south" } },
         };
         var layout = new ArenaNames().Process(Observable.Return(new CoenRigs.Core.NamedDevice<CoenRigs.Rigs.LedArena>("LedArena-Main", arena))).Wait();
         Assert.AreEqual("north,south", layout.TileList);
         Assert.AreEqual("left,right", layout.SpoutValveList);
+        CollectionAssert.AreEqual(new[] { 10.0, 5.0 }, layout.CentresCm["south"], "each tile's centre, rig.yml's xCm and yCm");
         var frame = ArenaFrame.Frame(new TileLight("south", 10, 20, 30), arena);
         CollectionAssert.AreEqual(new[] { false, false, true, true, true, true }, frame.On.ToArray());
         Assert.AreEqual(20, frame.Green);
@@ -304,5 +305,119 @@ public class StartZoneTests
         do trial = rules.Draw(null); while (trial.target != TargetWords.Right);
         positions.OnNext(At(0.3, 15));
         CollectionAssert.AreEqual(new[] { false, true, false }, gate.ToArray());
+    }
+}
+
+[TestClass]
+public class LivePositionTests
+{
+    // The mapper's three tiles (TileMapperTests.Places), centroids (4.5, 4.5), (14.5, 4.5), (23.5, 4).
+    static TileMap Mapped()
+    {
+        var labels = new LitLabels(30, 10);
+        var places = new[] { new[] { 1, 1, 8, 8 }, new[] { 11, 1, 8, 8 }, new[] { 21, 2, 6, 5 } };
+        for (int i = 0; i < places.Length; i++)
+        {
+            int stride;
+            var frame = Frame.Make(30, 10, 10, out stride);
+            Frame.Fill(frame, stride, places[i][0], places[i][1], places[i][2], places[i][3], 250);
+            labels.Add(LitRegion.Above(frame, 30, 10, stride, 100), i + 1);
+        }
+        return new TileMap(new[] { "tile01", "tile02", "tile03" }, labels);
+    }
+
+    // A camera 2 px to the cm, its image's y running down from the arena's top at 40 cm, its left at 3 cm.
+    static double[] Cm(double x, double y)
+    {
+        return new[] { 3 + x / 2, 40 - y / 2 };
+    }
+
+    static Dictionary<string, double[]> Centres(TileMap map)
+    {
+        return map.Tiles.ToDictionary(t => t, t => Cm(map.Region(t).CentroidX, map.Region(t).CentroidY));
+    }
+
+    [TestMethod]
+    public void TheFitTurnsTheCamerasPixelsIntoArenaCm()
+    {
+        var map = Mapped();
+        var fit = ArenaCoordinates.Fit(map, Centres(map));
+        Assert.AreEqual(3, fit.TileCount);
+        Assert.AreEqual(0, fit.RmsErrorCm, 1e-9, "an affine camera is fitted exactly");
+        double x, y;
+        fit.ToCm(17, 9, out x, out y);
+        Assert.AreEqual(Cm(17, 9)[0], x, 1e-9);
+        Assert.AreEqual(Cm(17, 9)[1], y, 1e-9, "y up the arena, down the image");
+        fit.ToCm(double.NaN, 9, out x, out y);
+        Assert.IsTrue(double.IsNaN(x) && double.IsNaN(y));
+        // Too few tiles with a centre, or all in one line, are refused.
+        var off = Centres(map);
+        off.Remove("tile03");
+        StringAssert.Contains(Assert.ThrowsException<InvalidOperationException>(() => ArenaCoordinates.Fit(map, off)).Message, "2 mapped tile(s) have a centre");
+        var line = new LitLabels(30, 10);
+        for (int i = 0; i < 3; i++)
+        {
+            int stride;
+            var frame = Frame.Make(30, 10, 10, out stride);
+            Frame.Fill(frame, stride, 1 + 10 * i, 4, 8, 1, 250);
+            line.Add(LitRegion.Above(frame, 30, 10, stride, 100), i + 1);
+        }
+        var flat = new TileMap(new[] { "a", "b", "c" }, line);
+        StringAssert.Contains(Assert.ThrowsException<InvalidOperationException>(() => ArenaCoordinates.Fit(flat, Centres(flat))).Message, "in one line");
+    }
+
+    [TestMethod]
+    public void WithFourTilesOffTheAffineTheErrorIsReported()
+    {
+        var labels = new LitLabels(30, 30);
+        var places = new[] { new[] { 0, 0 }, new[] { 20, 0 }, new[] { 0, 20 }, new[] { 20, 20 } };
+        for (int i = 0; i < 4; i++)
+        {
+            int stride;
+            var frame = Frame.Make(30, 30, 10, out stride);
+            Frame.Fill(frame, stride, places[i][0], places[i][1], 9, 9, 250);
+            labels.Add(LitRegion.Above(frame, 30, 30, stride, 100), i + 1);
+        }
+        var map = new TileMap(new[] { "a", "b", "c", "d" }, labels);
+        var centres = Centres(map);
+        centres["d"] = new[] { centres["d"][0] + 2, centres["d"][1] };   // 2 cm off the plane the others make
+        var fit = ArenaCoordinates.Fit(map, centres);
+        Assert.AreEqual(0.5, fit.RmsErrorCm, 1e-9, "least squares spreads the 2 cm: 0.5 cm at each of the four");
+    }
+
+    [TestMethod]
+    public void TheLivePositionComesAFewTimesASecondWithItsTileAndCm()
+    {
+        var rows = new Subject<Timestamped<PositionRow>>();
+        var map = new Subject<TileMap>();
+        var layout = new Subject<ArenaLayout>();
+        var live = new List<LivePosition>();
+        new LivePositions().Process(rows, map, layout).Subscribe(live.Add);
+        Func<double, double, bool, bool, Timestamped<PositionRow>> row = (t, x, found, inZone) => Timestamped.Create(new PositionRow
+        {
+            xPixels = found ? x : double.NaN, yPixels = found ? 5 : double.NaN, found = found, inStartZone = inZone,
+        }, t);
+        rows.OnNext(row(0.0, 15, true, false));
+        Assert.AreEqual("", live[0].mouseTile, "no map yet: no tile");
+        Assert.IsTrue(double.IsNaN(live[0].mouseXCm));
+        var mapped = Mapped();
+        map.OnNext(mapped);
+        layout.OnNext(new ArenaLayout("tile01,tile02,tile03", "left,right", Centres(mapped)));
+        // A 50 Hz camera for 1 s: four a second of Harp time, each the first row at or after its quarter.
+        for (int frame = 1; frame <= 50; frame++) rows.OnNext(row(frame * 0.02, 15, true, frame > 25));
+        Assert.AreEqual(4, live.Count, "0, then 0.26, 0.52 and 0.78 s");
+        Assert.AreEqual("tile02", live[1].mouseTile);
+        Assert.AreEqual(Cm(15, 5)[0], live[1].mouseXCm, 1e-9);
+        Assert.AreEqual(Cm(15, 5)[1], live[1].mouseYCm, 1e-9);
+        Assert.IsFalse(live[1].inStartZone);
+        Assert.IsTrue(live[3].inStartZone);
+        rows.OnNext(row(1.3, 10, true, false));
+        Assert.AreEqual("", live[4].mouseTile, "on no tile: empty, its place still in cm");
+        Assert.AreEqual(Cm(10, 5)[0], live[4].mouseXCm, 1e-9);
+        rows.OnNext(row(1.6, 0, false, false));
+        Assert.AreEqual("", live[5].mouseTile);
+        Assert.IsTrue(double.IsNaN(live[5].mouseXCm) && double.IsNaN(live[5].mouseYCm), "not found: NaN");
+        CollectionAssert.AreEqual(LivePosition.Metrics.Split(','), typeof(LivePosition).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance).Select(f => f.Name).ToArray(), "every public field is a metric");
+        Assert.ThrowsException<InvalidOperationException>(() => new LivePositions { IntervalSeconds = 0 }.Process(rows, map, layout).Subscribe());
     }
 }

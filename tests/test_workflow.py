@@ -1,5 +1,6 @@
 """What src\\main.bonsai must keep: the lab's shared checks, the arena's pieces, the tiles mapped before Ready and the trials on the Harp clock."""
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -143,9 +144,31 @@ def test_rewards_follow_the_board_s_answer_with_no_penalty_sound():
 
 def test_the_metrics_are_the_view_s():
     names = {c.findtext(CONTROL + "Name") for c in MAIN.iter(W + "Combinator") if c.get(XSI) == "orcl:ReportMetric"}
-    (shared,) = [c for c in MAIN.iter(W + "Combinator") if c.get(XSI) == "orcl:ReportTrialMetrics"]
+    shared, live = [c for c in MAIN.iter(W + "Combinator") if c.get(XSI) == "orcl:ReportTrialMetrics"]
     assert shared.findtext(CONTROL + "Members") == "trialNumber,trialType,rewardOfferedUl"
     assert names == {"target", "stimulusTile", "curriculumStage"}
+    # stimulusTile is the tile lit now, from the trial events (ArenaLights), empty when none is lit.
+    nodes, edges = _scope("Status")
+    (tile,) = [i for i, n in enumerate(nodes) if n.findtext(f"{W}Combinator/{CONTROL}Name") == "stimulusTile"]
+    (selector,) = [a for a, b, _ in edges if b == tile]
+    assert nodes[selector].findtext(W + "Selector") == "Tile" and _into(nodes, edges, selector) == {"Source1": "ext:ArenaLights"}
+    (lights,) = [a for a, b, _ in edges if b == selector]
+    assert _into(nodes, edges, lights) == {"Source1": "TrialEvents"}
+
+
+def test_the_live_position_is_every_public_field_of_live_position_a_few_times_a_second():
+    # Rig Control's live panel: each public field of LivePosition is a metric of its name, so adding one is a field and a name.
+    source = (ROOT / "src" / "TaskLogic" / "LivePosition.cs").read_text(encoding="utf-8")
+    body = re.search(r"public class LivePosition\s*\{(.*?)\n\}", source, re.S).group(1)
+    fields = re.findall(r"^\s{4}public (?:string|double|bool|int) (\w+)", body, re.M)
+    assert fields == ["mouseTile", "mouseXCm", "mouseYCm", "inStartZone"]
+    assert re.search(r'Metrics = "([^"]+)"', body).group(1) == ",".join(fields)
+    nodes, edges = _scope("Status")
+    (positions,) = [i for i, n in enumerate(nodes) if _kind(n) == "ext:LivePositions"]
+    assert _into(nodes, edges, positions) == {"Source1": "PositionRows", "Source2": "TileMap", "Source3": "ArenaLayout"}
+    assert 0 < float(nodes[positions].findtext(f"{W}Combinator/{{clr-namespace:;assembly=Extensions}}IntervalSeconds")) <= 0.5
+    (report,) = [b for a, b, _ in edges if a == positions]
+    assert _kind(nodes[report]) == "orcl:ReportTrialMetrics" and nodes[report].findtext(f"{W}Combinator/{CONTROL}Members") == ",".join(fields)
 
 
 def test_the_rng_seed_is_logged_at_trial_1s_start():

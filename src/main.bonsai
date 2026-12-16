@@ -101,7 +101,7 @@
       </Expression>
       <Expression xsi:type="GroupWorkflow">
         <Name>TaskLogic</Name>
-        <Description>The task, every time on the Harp clock. Before Ready: the mouse tracked in every overhead camera frame (Tracking) and the tiles mapped (TileMapping, announced as TilesMapped). At Go: the task file read and checked against the rig's tiles (TaskFile, TaskRules) and logged (Logging); the start zone and the gate from the positions (StartGate, WorkflowData_Position); the trials (Trials: lib-coen-rigs' TrialLoop, RunTrials) into TrialEvents once the experiment folder exists; at trial 1's start the seed (LogRngSeed); each outcome's reward and row (Outcomes); every arena command (ArenaCommands); the current trial as metrics (Status).</Description>
+        <Description>The task, every time on the Harp clock. Before Ready: the mouse tracked in every overhead camera frame (Tracking) and the tiles mapped (TileMapping, announced as TilesMapped). At Go: the task file read and checked against the rig's tiles (TaskFile, TaskRules) and logged (Logging); the start zone and the gate from the positions (StartGate, WorkflowData_Position); the trials (Trials: lib-coen-rigs' TrialLoop, RunTrials) into TrialEvents once the experiment folder exists; at trial 1's start the seed (LogRngSeed); each outcome's reward and row (Outcomes); every arena command (ArenaCommands); the metrics (Status: the current trial, the tile lit now and, a few times a second, the mouse now).</Description>
         <Workflow>
           <Nodes>
             <Expression xsi:type="GroupWorkflow">
@@ -597,7 +597,7 @@
             </Expression>
             <Expression xsi:type="GroupWorkflow">
               <Name>Status</Name>
-              <Description>The current trial's facts as metrics, named as WorkflowData_Trials's columns: the shared trialNumber, trialType and rewardOfferedUl (CoenRigs.Control ReportTrialMetrics), then the task's own target and stimulusTile (curriculumStage is TaskRules'); app-rig-control computes counts, water and performance from the files.</Description>
+              <Description>The metrics, each chain ending in its reporter (curriculumStage is TaskRules'); app-rig-control computes counts, water and performance from the files. The current trial, named as WorkflowData_Trials's columns: the shared trialNumber, trialType and rewardOfferedUl (CoenRigs.Control ReportTrialMetrics), then the task's own target. stimulusTile: the tile lit now (ArenaLights), empty when none is. The mouse now, for Rig Control's live panel, four times a second of Harp time (LivePositions): mouseTile, mouseXCm, mouseYCm and inStartZone, each a public field of LivePosition reported by name (ReportTrialMetrics' Members), so a new one is a field there and its name here.</Description>
               <Workflow>
                 <Nodes>
                   <Expression xsi:type="SubscribeSubject">
@@ -616,12 +616,37 @@
                       <orcl:Name>target</orcl:Name>
                     </Combinator>
                   </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TrialEvents</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="ext:ArenaLights" />
+                  </Expression>
                   <Expression xsi:type="MemberSelector">
-                    <Selector>stimulusTile</Selector>
+                    <Selector>Tile</Selector>
                   </Expression>
                   <Expression xsi:type="Combinator">
                     <Combinator xsi:type="orcl:ReportMetric">
                       <orcl:Name>stimulusTile</orcl:Name>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>PositionRows</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TileMap</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>ArenaLayout</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="ext:LivePositions">
+                      <ext:IntervalSeconds>0.25</ext:IntervalSeconds>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="orcl:ReportTrialMetrics">
+                      <orcl:Members>mouseTile,mouseXCm,mouseYCm,inStartZone</orcl:Members>
                     </Combinator>
                   </Expression>
                 </Nodes>
@@ -629,8 +654,13 @@
                   <Edge From="0" To="1" Label="Source1" />
                   <Edge From="1" To="2" Label="Source1" />
                   <Edge From="2" To="3" Label="Source1" />
-                  <Edge From="1" To="4" Label="Source1" />
                   <Edge From="4" To="5" Label="Source1" />
+                  <Edge From="5" To="6" Label="Source1" />
+                  <Edge From="6" To="7" Label="Source1" />
+                  <Edge From="8" To="11" Label="Source1" />
+                  <Edge From="9" To="11" Label="Source2" />
+                  <Edge From="10" To="11" Label="Source3" />
+                  <Edge From="11" To="12" Label="Source1" />
                 </Edges>
               </Workflow>
             </Expression>
