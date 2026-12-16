@@ -4,9 +4,9 @@ build-backend = "uv_build"
 
 [project]
 name = "ucl-open-coen-arena-localization"
-description = "A library that defines a coen-rigs data schema for the coen-arena-localization experiment."
+description = "The coen-arena-localization experiment's task schema: a lit floor tile on the LED arena, answered at a lick spout."
 authors = [ {name = "Hamid Turker", email = "h.turker@ucl.ac.uk"}]
-license = "MIT"
+license = "BSD-3-Clause"
 requires-python = ">=3.13, <3.14"
 classifiers = [
     "Programming Language :: Python :: 3.13",
@@ -16,19 +16,24 @@ version = "0.0.0-rc1"
 readme = {file = "README.md", content-type = "text/markdown"}
 
 dependencies = [
-  "swc-aeon>=0.2.0",
   "coen-rigs",
-  "pydantic-settings"
 ]
 
-# [project.urls]
-# Documentation = "https://coen-lab.github.io/Ucl.Open.CoenArenaLocalization/"
-# Repository = "https://github.com/CoenRigs/Ucl.Open.CoenArenaLocalization/"
-# Issues = "https://github.com/CoenRigs/Ucl.Open.CoenArenaLocalization/issues"
-# Changelog = "https://github.com/CoenRigs/Ucl.Open.CoenArenaLocalization/releases"
+[dependency-groups]
+dev = [
+    "jsonschema>=4.26.0",
+    "pytest",
+    "pytest-xdist",
+    "pyyaml>=6.0.3",
+]
+
 [project.scripts]
-coen-arena-localization = "ucl_open_coen_arena_localization.cli:main"
 regenerate-schemas = "ucl_open_coen_arena_localization.regenerate:main"
+summarise-experiment = "coen_rigs.trials.trials:main"
+
+# The model app-rig-control runs on each task field edit and at Launch (coen_rigs.trials.check_task).
+[project.entry-points."coen_rigs.task"]
+parameters = "ucl_open_coen_arena_localization.task:UclOpenCoenArenaLocalizationTaskParameters"
 
 [tool.ruff]
 line-length = 120
@@ -48,5 +53,5 @@ ignore-words-list = 'nd'
 required-version = '>=0.8.4'
 
 [tool.uv.sources]
+# lib-coen-rigs' release wheel, the same release in every lab workflow. app-rig-setup's update-workflows moves this pin.
 coen-rigs = { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v2.1.1/coen_rigs-2.1.1-py3-none-any.whl" }
-swc-aeon = { git = "https://github.com/SainsburyWellcomeCentre/aeon_api.git", branch = "main" }
