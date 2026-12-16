@@ -505,11 +505,10 @@ public class RunTrials
     {
         return rules.Take(1).SelectMany(r =>
         {
-            // TrialLoop has no overload with both a stopping input and a start gate but no opto system, so the loop is given one
-            // that is never used: no trial here is a laser trial (TrialRules.Laser is null), and the loop consults its opto system
-            // only for those.
+            // No opto system, no wheel (null); the stopping input is a double (the clock's tick), as a bool one would be taken
+            // for the start gate by overload choice.
             var loop = TrialLoop.Observe<Trial, TileLight, TrialOutcome, double>(Observable.Return<ITrialRules<Trial, TileLight, TrialOutcome>>(r), clock,
-                new[] { lickLeft, lickRight }, NoOptoSystem.Instance, Observable.Never<OptoFeedback>(), null, clock.Where(_ => stopRequested()).Take(1), startGate);
+                new[] { lickLeft, lickRight }, null, clock.Where(_ => stopRequested()).Take(1), startGate);
             var feed = positions.Do(r.SetPosition).IgnoreElements().Select(_ => (LabEvent)null);
             return loop.Publish(events => events.Merge(feed.TakeUntil(events.LastOrDefaultAsync())));
         });
@@ -522,18 +521,6 @@ public class RunTrials
         var state = CoenRigs.Control.ControlState.Current;
         return state != null && state.StopReason != null;
     }
-}
-
-/// <summary>The opto system the trial loop is given for its stopping and start-gate overload: never consulted, as this task has no
-/// laser trials (TrialLoop refuses a laser trial before it would be).</summary>
-sealed class NoOptoSystem : OptoSystem
-{
-    public static readonly NoOptoSystem Instance = new NoOptoSystem();
-
-    public override string Name { get { return "no opto system"; } }
-    public override double ArmLeadSeconds { get { return 0; } }
-    public override bool ConfirmsStart { get { return false; } }
-    public override bool EndNeedsReply { get { return false; } }
 }
 
 [Combinator]

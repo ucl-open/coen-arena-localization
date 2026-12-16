@@ -130,13 +130,11 @@ def test_every_arena_command_is_an_arena_frame():
 
 
 def test_rewards_follow_the_board_s_answer_with_no_penalty_sound():
-    # TrialOutcomeEffects' reward half: the reward into RewardRequests, the row by RewardedAsDelivered over RewardDelivered; the
-    # arena has no speakers, so neither TrialOutcomeEffects nor PlayPenaltySound.
-    assert lint.reward_problems(WORKFLOW) == []
+    # The arena has no speakers: each outcome into TrialOutcomeRewards (TrialOutcomeEffects' reward half), and no sound include.
+    assert lint.reward_problems(WORKFLOW) == [] and lint.speaker_mixer_problems(WORKFLOW) == []
     nodes, edges = _scope("Outcomes")
-    (rewarded,) = [i for i, n in enumerate(nodes) if _kind(n) == "trl:RewardedAsDelivered"]
-    assert _into(nodes, edges, rewarded) == {"Source1": "MemberSelector", "Source2": "RewardDelivered"}
-    assert [nodes[b].findtext(W + "Name") for a, b, _ in edges if a == rewarded] == ["TrialRow"]
+    (rewards,) = [i for i, n in enumerate(nodes) if n.get("Path") == lint.TRIAL_OUTCOME_REWARDS]
+    assert _into(nodes, edges, rewards) == {"Source1": "MemberSelector"}
     assert lint.TRIAL_OUTCOME_EFFECTS not in TEXT and lint.PLAY_PENALTY_SOUND not in TEXT
 
 
@@ -151,26 +149,12 @@ def test_the_rng_seed_is_logged_at_trial_1s_start():
     assert lint.rng_seed_problems(WORKFLOW) == []
 
 
-# The lab's rules for every workflow (coen_rigs.rigs.workflow_lint), the shared ones as workflow_checks' tests; the three
-# below replace shared ones.
+# The lab's rules for every workflow (coen_rigs.rigs.workflow_lint), the shared ones as workflow_checks' tests, unmodified.
 WORKFLOW = lint.Workflow(ROOT)
 globals().update(workflow_checks.tests(ROOT))
 
 
-def test_the_penalty_sound_is_the_lab_s_at_the_task_s_level():
-    # The arena has no speakers: no penalty sound, and nothing else of the lint's penalty rules broken. A lib gap: the lint
-    # requires PlayPenaltySound once.
-    assert lint.penalty_sound_problems(WORKFLOW) == ["the workflow includes PlayPenaltySound 0 times, not once"]
-
-
-def test_zapit_is_the_shared_include_given_the_conditions_file():
-    # The arena has no opto device: no Zapit include, and nothing else of the lint's Zapit rules broken. A lib gap: the lint
-    # requires ConnectOptoForTask or ConnectForTaskZapitDaq.
-    assert lint.zapit_include_problems(WORKFLOW) == ["the workflow includes neither ConnectOptoForTask nor ConnectForTaskZapitDaq"]
-
-
-def test_the_hardware_is_the_lab_s_pieces():
-    assert lint.hardware_problems(WORKFLOW) == []
+def test_the_arena_s_devices_are_pinned():
     # ArenaHardware's devices, pinned: dropping one fails here, not at the rig.
     assert lint.required_devices(WORKFLOW) == [
         ("TimestampGeneratorGen3-Main", "timestampGeneratorGen3"), ("BehaviorBoard-Main", "behaviorBoard"),

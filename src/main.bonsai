@@ -519,7 +519,7 @@
             </Expression>
             <Expression xsi:type="GroupWorkflow">
               <Name>Outcomes</Name>
-              <Description>Each outcome (TrialEvents' Outcome): a rewarded one's reward into RewardRequests (Rewards, the target's valve); its row into TrialRow once the valve's RewardDelivered came for it (RewardedAsDelivered: not rewarded when the next outcome comes first, no row when the stop comes first). TrialOutcomeEffects' reward half: the arena has no speakers, so no penalty sound.</Description>
+              <Description>Each outcome (TrialEvents' Outcome) into TrialOutcomeRewards (CoenRigs.Blocks), TrialOutcomeEffects' reward half, as the arena has no speakers: a rewarded one's reward into RewardRequests at the target's valve, then its row into TrialRow once the valve's RewardDelivered came for it (not rewarded when the next outcome comes first, no row when the stop comes first); a penalised one plays nothing.</Description>
               <Workflow>
                 <Nodes>
                   <Expression xsi:type="SubscribeSubject">
@@ -533,49 +533,12 @@
                   <Expression xsi:type="MemberSelector">
                     <Selector>Outcome</Selector>
                   </Expression>
-                  <Expression xsi:type="rx:Condition">
-                    <Name>Rewarded?</Name>
-                    <Workflow>
-                      <Nodes>
-                        <Expression xsi:type="WorkflowInput">
-                          <Name>Source1</Name>
-                        </Expression>
-                        <Expression xsi:type="MemberSelector">
-                          <Selector>Rewarded</Selector>
-                        </Expression>
-                        <Expression xsi:type="WorkflowOutput" />
-                      </Nodes>
-                      <Edges>
-                        <Edge From="0" To="1" Label="Source1" />
-                        <Edge From="1" To="2" Label="Source1" />
-                      </Edges>
-                    </Workflow>
-                  </Expression>
-                  <Expression xsi:type="MemberSelector">
-                    <Selector>Reward</Selector>
-                  </Expression>
-                  <Expression xsi:type="MulticastSubject">
-                    <Name>RewardRequests</Name>
-                  </Expression>
-                  <Expression xsi:type="SubscribeSubject">
-                    <Name>RewardDelivered</Name>
-                  </Expression>
-                  <Expression xsi:type="Combinator">
-                    <Combinator xsi:type="trl:RewardedAsDelivered" />
-                  </Expression>
-                  <Expression xsi:type="MulticastSubject">
-                    <Name>TrialRow</Name>
-                  </Expression>
+                  <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Blocks:TrialOutcomeRewards.bonsai" />
                 </Nodes>
                 <Edges>
                   <Edge From="0" To="1" Label="Source1" />
                   <Edge From="1" To="2" Label="Source1" />
                   <Edge From="2" To="3" Label="Source1" />
-                  <Edge From="3" To="4" Label="Source1" />
-                  <Edge From="4" To="5" Label="Source1" />
-                  <Edge From="2" To="7" Label="Source1" />
-                  <Edge From="6" To="7" Label="Source2" />
-                  <Edge From="7" To="8" Label="Source1" />
                 </Edges>
               </Workflow>
             </Expression>
