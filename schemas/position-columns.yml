@@ -1,0 +1,30 @@
+# What each WorkflowData_Position column this workflow writes means: one row per overhead camera frame (MouseTracker,
+# then StartZone in src/TaskLogic). ExperimentManifest (StreamColumns, WorkflowData_Position=schemas\position-columns.yml)
+# copies it into every experiment's manifest.json at Start. Same format as schemas/trial-columns.yml;
+# src/TaskLogic/StartZone.cs PositionRow has the columns after harpTime in the same order.
+
+harpTime:
+  type: double
+  unit: s
+  description: Harp time of the camera frame (its Timestamped Seconds). The lab's time column, first in every log.
+frameId:
+  type: int
+  description: The camera's frame id (its chunk data's FrameID), counting every frame the camera sent; a gap is a dropped frame.
+xPixels:
+  type: double
+  unit: px
+  description: 'The mouse''s centroid across, in pixels from the image''s left: the centroid of the largest blob darker (or brighter) than rig.yml''s ledArena tracking.threshold; NaN when not found.'
+yPixels:
+  type: double
+  unit: px
+  description: The mouse's centroid down, in pixels from the image's top; NaN when not found.
+areaPixels:
+  type: int
+  unit: px
+  description: The blob's area in pixels; 0 when not found.
+found:
+  type: bool
+  description: True when the largest blob had at least rig.yml's ledArena tracking.minAreaPixels.
+inStartZone:
+  type: bool
+  description: 'True when the start gate was open after this frame: the mouse found inside the current trial''s startZone.tile (by the tile map, Settings_TileMap) in every frame for its startZone.dwellSeconds. False before the tile map and the first trial, and from the frame the mouse leaves or is lost.'

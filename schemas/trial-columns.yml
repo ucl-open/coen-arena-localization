@@ -1,0 +1,146 @@
+# What each WorkflowData_Trials column this workflow writes means. ExperimentManifest (TrialColumns) copies
+# this file into every experiment's manifest.json at Start, so each experiment carries the meaning of its
+# own trial log; coen_rigs.trial_log reads it from there.
+#
+# Each column: type (int, double, bool or string), and where they apply values (the strings it may hold),
+# unit, description (what it is), and note (this task's detail); copyOf, a task path (dotted) the column copies from the
+# trial's Settings_Combinations row (else Settings_Task). The names and types must also be in the lab's Data Dictionary
+# (K:\config\data-dictionary.json, edited on app-rig-control's Lab Names page): app-rig-control checks both before it
+# launches the workflow.
+#
+# Naming: camelCase; a Harp time ends in Time and is in seconds; a duration or other quantity ends in its
+# unit (itiSeconds, rewardOfferedUl); never a stored latency.
+#
+# The first 18 columns, harpTime to trialCombinationId, are the lab's shared block, its core with the quietWait and
+# conditions blocks, defined once in lib-coen-rigs coen_rigs.trials.trials, word for word (tests/test_trial_columns.py
+# holds them). trialType and outcome are described per task, and which trials are rewarded and penalised in those
+# columns' notes. This task's own columns follow; src/TaskLogic/TrialRow.cs has the same fields in the same order.
+
+harpTime:
+  type: double
+  unit: s
+  description: Harp time the row was complete, when the outcome was known (outcomeTime). The lab's time column, first in every log (lib-coen-rigs specs/logging.md, section 4); a trial's moments are read from their own columns.
+trialNumber:
+  type: int
+  description: The trial's number in the experiment, from 1.
+trialType:
+  type: string
+  values:
+  - left
+  - right
+  description: The label of the trial's condition (trialConditionId) - a name for the rows and analysis groups that drives nothing; what the trial showed and rewarded are its own columns (stimulusTile, target). It is derived at Go from the condition's target (the task schema's x-trial-types), never stored - left or right.
+outcome:
+  type: string
+  values:
+  - correct
+  - incorrect
+  - noResponse
+  description: The trial's result - correct when the first lick in the response window was at the target's spout, incorrect when it was at the other spout, noResponse with no lick in the response window.
+itiStartTime:
+  type: double
+  unit: s
+  description: 'Harp time the inter-trial interval before this trial began: the last trial''s trialEndTime (its outcomeTime in a log without trialEndTime) plus its penaltyTimeoutSeconds, exactly; on trial 1 the first Harp clock tick once the trials started.'
+  note: A choice ends the trial, so the interval starts at outcomeTime plus penaltyTimeoutSeconds.
+itiSeconds:
+  type: double
+  unit: s
+  description: 'The inter-trial interval drawn for this trial (every trial draws its own), uniformly between trialStructure.itiMinSeconds and itiMaxSeconds: from itiStartTime to this trial''s stimulus with a quiet mouse, the time to drink included. A task''s quiet waits add quietWaitSeconds, so the stimulus was due at itiStartTime + itiSeconds + quietWaitSeconds (stimulusOnsetTime).'
+quietWaitSeconds:
+  type: double
+  unit: s
+  description: How long the quiet waits (lickQuietSeconds, wheelQuietSeconds and wheelQuietCm; CoenRigs.Core QuietWait) held this trial's start past the end of its interval less the lead; 0 with the waits off or a quiet mouse.
+  note: 'Here it includes the start zone''s wait: the trial starts only once the overhead camera has found the mouse inside startZone.tile for startZone.dwellSeconds without a break (the trial loop''s start gate), so quietWaitSeconds also counts the time the mouse took to reach and stay in the start tile.'
+trialStartTime:
+  type: double
+  unit: s
+  description: 'Harp time the trial started: the end of its interval less the lead, max(laserToStimulusSeconds, -spouts.stimulusToSpoutsInSeconds unless spouts.alwaysIn, 0) in the task file (Settings_Task), each 0 for a task file without its block, plus quietWaitSeconds where the task has quiet waits.'
+stimulusOnsetTime:
+  type: double
+  unit: s
+  description: 'Harp time the workflow commanded the stimulus on, NaN if it never was: the first tick of the 1 ms Harp clock at or after trialStartTime plus the lead, in every experiment. The physical onset is in the hardware logs.'
+stimulusOffTime:
+  type: double
+  unit: s
+  description: 'Harp time the workflow commanded the stimulus off (CoenRigs.Trials StimulusTiming): the earlier of stimulusOnsetTime plus stimulus.durationSeconds and outcomeTime plus stimulus.responseToStimulusOffSeconds (unless null), at the first tick at or after it; known at the outcome, so logged in the row although it may come later. NaN if the stimulus never came on, or in a task whose stimulus the trial loop does not time. A task that ends it sooner itself says so (its note).'
+  note: The lit tile goes off (every tile off) at the trial loop's StimulusOff event; at the response with responseToStimulusOffSeconds 0. The physical offset is in the camera's frames.
+outcomeTime:
+  type: double
+  unit: s
+  description: Harp time the workflow knew the outcome, the same time as harpTime, as its own column so that every moment of a trial is named; the reward, the penalty sound and the timeout are timed from it. On a lick it is the Harp clock's latest tick when the workflow saw the lick, a few ms after it; each lick's own Harp time is in the lick detectors' logs.
+rewardOfferedUl:
+  type: double
+  unit: ul
+  description: 'Microlitres a reward on this trial gives, on every trial whether or not it was rewarded: the size the task drew for it (the task file''s reward size, or a larger reward where the task has one); 0 on a trial that offers none. rewarded says whether it was given; what was delivered is RewardDelivered in WorkflowData_Events.'
+rewarded:
+  type: bool
+  description: True when the board answered the write that opened the valve for the trial's reward (rewardOfferedUl; its RewardDelivered row in WorkflowData_Events, a few ms after outcomeTime); false on an outcome that earned it when the board had not answered by the next outcome. A stop before the board answered leaves the trial with no row. Which outcomes are rewarded is the task's (its note).
+  note: A correct choice, rewarded at the target's valve (left or right).
+penaltyTimeoutSeconds:
+  type: double
+  unit: s
+  description: 'The timeout after this trial when it was penalised, else 0: the trial''s penalty.incorrect.timeoutSeconds, or on a miss its penalty.noResponse.timeoutSeconds. The next interval starts after it (itiStartTime).'
+  note: Penalised - an incorrect choice (penalty.incorrect) or a miss (penalty.noResponse); every trial that is not correct.
+penaltyFlashBrightness:
+  type: double
+  description: 'The brightness of the penalty flash after this trial when it was penalised, else 0: the trial''s penalty.incorrect.flash.brightness, or on a miss its penalty.noResponse.flash.brightness, 0 to 1 of the projector''s full white after gamma correction; 0 when no flash played. A flash covers the whole projector field at its kind''s flash.rateHz (white the first half of each cycle) from the outcome for the penalty sound''s length (CoenRigs.Blocks PlayPenaltyFlash).'
+  note: 'Always 0: the arena has no projector.'
+penalised:
+  type: bool
+  description: 'True when the trial was penalised: the timeout (penaltyTimeoutSeconds) and the penalty sound at the trial''s penalty.incorrect.sound.levelDbfs, or on a miss its penalty.noResponse.sound.levelDbfs (none when mute), followed its outcome. Which trials are penalised, and which are misses, is the task''s (its note).'
+  note: 'Every trial that is not correct: an incorrect choice or a miss. The penalty sound is always mute: the arena has no speakers.'
+trialConditionId:
+  type: int
+  description: The 0-based index of the trial's condition in trialConditions of the task file as run (Settings_Task), which gives its weight, pairs and condition-level values (set), from which its trialType is derived at Go. A repeat keeps the condition of the trial it repeats.
+trialCombinationId:
+  type: int
+  description: 'The trial''s row in the experiment''s Settings_Combinations (0-based, experiment-wide): the combination it was drawn from, one pick of every list (pairs zipped), whose values that differ between combinations or from Settings_Task are the row''s values; the row''s trialConditionId and trialType are this trial''s. A repeat keeps the combination of the trial it repeats.'
+target:
+  type: string
+  values:
+  - left
+  - right
+  description: The spout the trial rewards, from its condition's target, as rig.yml's reward valves name them.
+choice:
+  type: string
+  values:
+  - left
+  - right
+  - noResponse
+  description: The spout of the mouse's first lick in the response window (left or right), which ends the trial; noResponse when the window closed with none. Licks before the window opens are not counted.
+choiceTime:
+  type: double
+  unit: s
+  description: Harp time the workflow saw the lick that was the choice (the same as outcomeTime); NaN on noResponse. Each lick's own Harp time is in the lick detectors' logs.
+repeatCount:
+  type: int
+  description: How many times in a row the trial has been repeated, 0 for a new draw.
+stimulusTile:
+  type: string
+  description: The floor tile lit at the stimulus, tile01 to tile25 as rig.yml's LED arena names them.
+  copyOf: visualStimulus.tile
+stimulusRed:
+  type: int
+  description: 'Red of the lit tile, 0 to 255: visualStimulus.red times visualStimulus.brightness, rounded.'
+stimulusGreen:
+  type: int
+  description: 'Green of the lit tile, 0 to 255: visualStimulus.green times visualStimulus.brightness, rounded.'
+stimulusBlue:
+  type: int
+  description: 'Blue of the lit tile, 0 to 255: visualStimulus.blue times visualStimulus.brightness, rounded.'
+startZoneTile:
+  type: string
+  description: The tile the mouse had to be in for the trial to start.
+  copyOf: startZone.tile
+startZoneDwellSeconds:
+  type: double
+  unit: s
+  description: How long the mouse had to stay inside startZoneTile, found in every camera frame, for the trial to start.
+  copyOf: startZone.dwellSeconds
+mouseXPixels:
+  type: double
+  unit: px
+  description: Where the overhead camera last found the mouse when the stimulus came on, across from the image's left, in pixels (its centroid in WorkflowData_Position); NaN when that frame did not find it.
+mouseYPixels:
+  type: double
+  unit: px
+  description: As mouseXPixels, down from the image's top.
