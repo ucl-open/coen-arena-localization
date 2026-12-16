@@ -1,0 +1,267 @@
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using CoenRigs.Trials;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reactive.Subjects;
+using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
+
+static class Fixture
+{
+    public static string Repo([CallerFilePath] string here = "")
+    {
+        return Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here), "..", ".."));
+    }
+
+    /// <summary>config\task-localization.yml as app-rig-control writes it at launch (curriculum filled), rngSeed 1, with each
+    /// (pattern, replacement) applied to its text in turn.</summary>
+    public static string Text(params string[] replacements)
+    {
+        var text = File.ReadAllText(Path.Combine(Repo(), "config", "task-localization.yml"));
+        text = Regex.Replace(text, @"(?m)^  curriculum:.*$", "  curriculum: { id: 0, code: S00A, version: k7f2, path: A, label: Test, sha256: test }");
+        text = Regex.Replace(text, @"(?m)^  rngSeed:.*$", "  rngSeed: 1");
+        for (int i = 0; i < replacements.Length; i += 2)
+        {
+            var changed = Regex.Replace(text, replacements[i], replacements[i + 1]);
+            Assert.AreNotEqual(text, changed, "the fixture's pattern " + replacements[i] + " matched nothing");
+            text = changed;
+        }
+        return text;
+    }
+
+    public static string Refusal(string text)
+    {
+        try
+        {
+            new TrialRules(text);
+        }
+        catch (InvalidOperationException e)
+        {
+            return e.Message;
+        }
+        Assert.Fail("the task was not refused");
+        return null;
+    }
+
+    public static TrialTimes Times(double now, double responseStart)
+    {
+        return new TrialTimes
+        {
+            ItiStartTime = 0, ItiSeconds = 3, TrialStartTime = 3, StimulusTime = 3, StimulusOnsetTime = 3, ResponseStartTime = responseStart,
+            ResponseEndTime = responseStart + 5, StimulusOffTime = now, LaserTriggerTime = double.NaN, Now = now,
+        };
+    }
+}
+
+[TestClass]
+public class TrialRulesTests
+{
+    [TestMethod]
+    public void TheTaskFileChecksAtGo()
+    {
+        var rules = new TrialRules(Fixture.Text());
+        Assert.AreEqual(1, rules.Seed);
+        Assert.AreEqual("S00A-k7f2", rules.CurriculumStage);
+        Assert.IsTrue(double.IsNaN(rules.MaxPenaltyLevelDbfs), "every penalty sound is mute");
+        Assert.IsFalse(rules.PenaltyFlashes.Plays);
+        Assert.IsTrue(rules.CombinationsJson.Contains("tile10"));
+        Assert.IsNull(rules.Laser);
+        Assert.IsNull(rules.CurrentStartZone, "no start zone before the first draw");
+    }
+
+    [TestMethod]
+    public void GoRefusesWhatTheArenaCannotRun()
+    {
+        StringAssert.Contains(Fixture.Refusal(File.ReadAllText(Path.Combine(Fixture.Repo(), "config", "task-localization.yml"))), "curriculum");
+        var cases = new[]
+        {
+            new[] { @"levelDbfs: \[mute\]      # no speakers.*", "levelDbfs: [-30]", "reward.tone.levelDbfs must be mute" },
+            new[] { @"brightness: \[0\]      # no projector.*", "brightness: [0.5]", "penalty.incorrect.flash.brightness must be 0" },
+            new[] { @"tile: \[tile17\]", "tile: [tile26]", "tile26 is not a tile" },
+            new[] { @"responseWindowSeconds: \[5.0\]", "responseWindowSeconds: [null]", "responseWindowSeconds must be given" },
+            new[] { @"(?m)^  startZone:", "  target: left\n  startZone:", "target is each trial condition's" },
+            new[] { @"set: \{ target: right, ", "set: { ", "needs a target in its set" },
+            new[] { @"responseToStimulusOffSeconds: \[0\]", "responseToStimulusOffSeconds: [null]", "both null: the lit tile must go off" },
+            new[] { @"maxRepeats: 0 ", "maxRepeats: 2 ", "repeats.repeatOn never needs repeats.maxRepeats 0" },
+        };
+        foreach (var c in cases)
+        {
+            StringAssert.Contains(Fixture.Refusal(Fixture.Text(c[0], c[1])), c[2], c[0]);
+        }
+        StringAssert.Contains(Fixture.Refusal(Fixture.Text(@"(?ms)^    noResponse:.*?(?=^  startZone:)", "    noResponse: null\n")), "penalty.noResponse must be given");
+    }
+
+    [TestMethod]
+    public void EachTrialDrawsItsConditionsTileAndTheSameSeedTheSameTrials()
+    {
+        var rules = new TrialRules(Fixture.Text());
+        var again = new TrialRules(Fixture.Text());
+        var trials = Enumerable.Range(0, 400).Select(_ => rules.Draw(null)).ToList();
+        var copies = Enumerable.Range(0, 400).Select(_ => again.Draw(null)).ToList();
+        CollectionAssert.AreEqual(trials.Select(t => t.target + t.itiSeconds).ToList(), copies.Select(t => t.target + t.itiSeconds).ToList());
+        foreach (var t in trials)
+        {
+            Assert.AreEqual(t.target == TargetWords.Left ? "tile02" : "tile10", t.stimulusTile);
+            Assert.AreEqual(t.target, t.trialType);
+            Assert.AreEqual(t.target == TargetWords.Left ? 0 : 1, t.trialConditionId);
+            Assert.AreEqual(3.0, t.rewardOfferedUl);
+            Assert.IsTrue(t.itiSeconds >= 3.0 && t.itiSeconds <= 3.5);
+            Assert.AreEqual(255, t.stimulusRed + t.stimulusGreen + t.stimulusBlue - 510);
+            Assert.AreEqual("tile17", t.startZoneTile);
+            Assert.AreEqual(0.2, t.startZoneDwellSeconds);
+        }
+        var left = trials.Count(t => t.target == TargetWords.Left);
+        Assert.IsTrue(left > 150 && left < 250, "weights 10 and 10: " + left + " of 400 left");
+        CollectionAssert.AreEqual(Enumerable.Range(1, 400).ToList(), trials.Select(t => t.trialNumber).ToList());
+        Assert.AreEqual("tile17", rules.CurrentStartZone.Tile, "the start zone of the trial drawn last");
+    }
+
+    [TestMethod]
+    public void TheColourIsScaledByBrightnessAndRounded()
+    {
+        Assert.AreEqual(128, TrialDraw.Scaled(255, 0.5));
+        Assert.AreEqual(0, TrialDraw.Scaled(200, 0));
+        Assert.AreEqual(255, TrialDraw.Scaled(255, 1));
+        var rules = new TrialRules(Fixture.Text(@"brightness: \[1.0\]", "brightness: [0.5]", @"green: \[255\]", "green: [100]"));
+        var t = rules.Draw(null);
+        Assert.AreEqual(128, t.stimulusRed);
+        Assert.AreEqual(50, t.stimulusGreen);
+        Assert.AreEqual(t.stimulusTile, t.Light.Tile);
+        Assert.AreEqual(50, t.Light.Green);
+    }
+
+    [TestMethod]
+    public void TheTimingIsTheTaskFiles()
+    {
+        var rules = new TrialRules(Fixture.Text(@"lickQuietSeconds: \[0\]", "lickQuietSeconds: [0.5]", @"stimulusToResponseWindowSeconds: \[0\]", "stimulusToResponseWindowSeconds: [0.25]"));
+        var t = rules.Draw(null);
+        var timing = rules.Timing(t);
+        Assert.AreEqual(t.itiSeconds, timing.ItiSeconds);
+        Assert.AreEqual(0.5, timing.LickQuietSeconds);
+        Assert.AreEqual(0.25, timing.ResponseDelaySeconds);
+        Assert.AreEqual(5.0, timing.ResponseWindowSeconds);
+        Assert.IsTrue(double.IsNaN(timing.StimulusDurationSeconds));
+        Assert.AreEqual(0.0, timing.ResponseToStimulusOffSeconds);
+        Assert.IsFalse(timing.ResponseWindowAlwaysFull, "a choice ends the trial");
+        Assert.IsFalse(timing.Laser);
+        Assert.AreEqual(0, timing.LaserToStimulusSeconds);
+    }
+
+    [TestMethod]
+    public void EachOutcomeRewardsOrPenalisesAtTheTargetsValve()
+    {
+        var rules = new TrialRules(Fixture.Text(@"(?ms)^    noResponse:.*?(?=^  startZone:)", "    noResponse:\n      timeoutSeconds: [4.0]\n      sound:\n        levelDbfs: [mute]\n      flash:\n        brightness: [0]\n        rateHz: [10]\n"));
+        var t = rules.Draw(null);
+        var updates = new List<TileLight>();
+        Assert.IsNull(rules.Lick(t, 0, Fixture.Times(3.1, 3.2), updates), "a lick before the window does not count");
+        var target = t.target == TargetWords.Left ? 0 : 1;
+
+        var correct = rules.Lick(t, target, Fixture.Times(3.5, 3.0), updates);
+        Assert.AreEqual(TrialOutcomes.Correct, correct.Row.Value.outcome);
+        Assert.AreEqual(t.target, correct.Row.Value.choice);
+        Assert.AreEqual(3.5, correct.Row.Value.choiceTime);
+        Assert.AreEqual(t.target, correct.Reward.Item1, "the valve rig.yml names as the target");
+        Assert.AreEqual(3.0, correct.Reward.Item2);
+        Assert.IsTrue(correct.Rewarded && !correct.Penalised);
+        Assert.AreEqual(0.0, correct.PenaltyTimeoutSeconds);
+
+        var incorrect = rules.Lick(t, 1 - target, Fixture.Times(3.5, 3.0), updates);
+        Assert.AreEqual(TrialOutcomes.Incorrect, incorrect.Row.Value.outcome);
+        Assert.AreEqual(1 - target == 0 ? Choice.Left : Choice.Right, incorrect.Row.Value.choice);
+        Assert.IsNull(incorrect.Reward);
+        Assert.IsTrue(incorrect.Penalised && !incorrect.Rewarded);
+        Assert.AreEqual(2.0, incorrect.PenaltyTimeoutSeconds, "penalty.incorrect's");
+        Assert.IsTrue(double.IsNaN(incorrect.PenaltyLevelDbfs), "mute");
+        Assert.IsFalse(incorrect.PenaltyFlash.Plays);
+
+        var miss = rules.ResponseEnd(t, Fixture.Times(8.0, 3.0));
+        Assert.AreEqual(TrialOutcomes.NoResponse, miss.Row.Value.outcome);
+        Assert.AreEqual(Choice.NoResponse, miss.Row.Value.choice);
+        Assert.IsTrue(double.IsNaN(miss.Row.Value.choiceTime));
+        Assert.AreEqual(4.0, miss.PenaltyTimeoutSeconds, "penalty.noResponse's");
+        Assert.AreEqual(8.0, miss.Row.Harp());
+    }
+
+    [TestMethod]
+    public void ATrialIsRepeatedAfterTheOutcomeRepeatOnNamesAtMostMaxRepeatsTimes()
+    {
+        var rules = new TrialRules(Fixture.Text(@"maxRepeats: 0 ", "maxRepeats: 2 ", @"repeatOn: never ", "repeatOn: notCorrect "));
+        var first = rules.Draw(null);
+        TrialOutcome previous = rules.ResponseEnd(first, Fixture.Times(8, 3));
+        var repeat = rules.Draw(previous);
+        Assert.AreEqual(1, repeat.repeatCount);
+        Assert.AreEqual(first.stimulusTile, repeat.stimulusTile);
+        Assert.AreEqual(2, repeat.trialNumber);
+        var second = rules.Draw(rules.Lick(repeat, repeat.target == TargetWords.Left ? 1 : 0, Fixture.Times(3.5, 3), new List<TileLight>()));
+        Assert.AreEqual(2, second.repeatCount);
+        var fresh = rules.Draw(rules.ResponseEnd(second, Fixture.Times(8, 3)));
+        Assert.AreEqual(0, fresh.repeatCount, "at most maxRepeats in a row");
+        var afterCorrect = rules.Draw(rules.Lick(fresh, fresh.target == TargetWords.Left ? 0 : 1, Fixture.Times(3.5, 3), new List<TileLight>()));
+        Assert.AreEqual(0, afterCorrect.repeatCount);
+    }
+
+    [TestMethod]
+    public void AWholeTrialRunsThroughTheLoopHeldByTheStartGate()
+    {
+        var rules = new TrialRules(Fixture.Text());
+        var clock = new Subject<double>();
+        var left = new Subject<bool>();
+        var right = new Subject<bool>();
+        var gate = new Subject<bool>();
+        var positions = new Subject<PositionSample>();
+        var events = new List<TrialEvent<Trial, TileLight, TrialOutcome>>();
+        var lights = new List<TileLight>();
+        var run = new RunTrials().Process(new BehaviorSubject<TrialRules>(rules), clock, left, right, gate, positions);
+        var published = System.Reactive.Linq.Observable.Publish(run);
+        published.Subscribe(events.Add, e => { throw e; });
+        new ArenaLights().Process(published).Subscribe(lights.Add);
+        published.Connect();
+
+        Func<double, double, double> tick = (from, to) =>
+        {
+            for (var ms = (int)Math.Round(from * 1000); ms <= (int)Math.Round(to * 1000); ms++) clock.OnNext(ms / 1000.0);
+            return to;
+        };
+        gate.OnNext(false);
+        tick(0, 5);
+        var iti = events.Single(e => e.Kind == TrialEventKind.Iti);
+        Assert.IsFalse(events.Any(e => e.Kind == TrialEventKind.Start), "the gate holds the trial");
+        positions.OnNext(new PositionSample(5.0, 1, 120.5, 64.25, 300, true));
+        gate.OnNext(true);
+        tick(5.001, 5.01);
+        var start = events.Single(e => e.Kind == TrialEventKind.Start);
+        Assert.IsTrue(start.Seconds >= 5.0 && start.Seconds <= 5.002, "starts once the gate opens: " + start.Seconds);
+        var light = events.Single(e => e.Kind == TrialEventKind.Update).Update;
+        Assert.AreEqual(iti.Trial.stimulusTile, light.Tile);
+        Assert.AreEqual(1, lights.Count);
+        Assert.AreSame(light, lights[0]);
+
+        (iti.Trial.target == TargetWords.Left ? left : right).OnNext(true);
+        tick(5.011, 5.02);
+        var outcome = events.Single(e => e.Kind == TrialEventKind.Outcome).Outcome;
+        var row = outcome.Row.Value;
+        Assert.AreEqual(TrialOutcomes.Correct, row.outcome);
+        Assert.AreEqual(1, row.trialNumber);
+        Assert.AreEqual(iti.Seconds, row.itiStartTime);
+        Assert.AreEqual(iti.Trial.itiSeconds, row.itiSeconds);
+        Assert.AreEqual(start.Seconds - (row.itiStartTime + row.itiSeconds), row.quietWaitSeconds, 1e-9, "the gate's hold is quiet wait");
+        Assert.IsTrue(row.quietWaitSeconds > 1.4, "held from about 3.5 s to 5 s: " + row.quietWaitSeconds);
+        Assert.AreEqual(120.5, row.mouseXPixels);
+        Assert.AreEqual(64.25, row.mouseYPixels);
+        Assert.AreEqual(row.outcomeTime, row.stimulusOffTime, "off at the response (responseToStimulusOffSeconds 0)");
+        Assert.IsTrue(events.Any(e => e.Kind == TrialEventKind.StimulusOff));
+        Assert.AreEqual(2, lights.Count);
+        Assert.IsTrue(lights[1].IsOff, "every tile off at StimulusOff");
+        Assert.AreEqual(2, events.Count(e => e.Kind == TrialEventKind.Iti), "the next trial's interval began at the outcome");
+    }
+}
+
+static class TimestampedHarp
+{
+    public static double Harp(this Bonsai.Harp.Timestamped<TrialRow> row)
+    {
+        return row.Seconds;
+    }
+}

@@ -38,10 +38,16 @@ taskParameters:
       timeoutSeconds: [2.0]  # s before the next interval
       sound:
         levelDbfs: [mute]    # no speakers: only mute
+      flash:
+        brightness: [0]      # no projector: only 0
+        rateHz: [10]
     noResponse:              # no lick by the window's end
       timeoutSeconds: [2.0]
       sound:
         levelDbfs: [mute]
+      flash:
+        brightness: [0]
+        rateHz: [10]
   startZone:
     tile: [tile17]           # the mouse must be in it for the trial to start
     dwellSeconds: [0.2]      # s inside it, without a break, before the trial starts
