@@ -4,8 +4,8 @@ using UclOpenCoenArenaLocalizationTask;
 // One row of WorkflowData_Trials. Each field is a column, named and typed as the Data Dictionary
 // (K:\config\data-dictionary.json) allows and as schemas\trial-columns.yml, which says what each
 // means, lists it; the order is the file's. The row travels Timestamped at its outcome, which the
-// lab's CsvWriter writes first as harpTime. The columns up to trialCombinationId are the lab's shared block (its core with
-// the quietWait and conditions blocks), in its order and words; this task's own follow. Words (outcome, target, choice) are
+// lab's CsvWriter writes first as harpTime. The columns up to autoReward are the lab's shared block (its core with the
+// quietWait, conditions and autoReward blocks), in its order and words; this task's own follow. Words (outcome, target, choice) are
 // in the task file's camelCase.
 public class TrialRow
 {
@@ -26,6 +26,7 @@ public class TrialRow
     public bool penalised;
     public int trialConditionId;
     public int trialCombinationId;
+    public bool autoReward;
     public string target;
     public string choice;
     public double choiceTime;
@@ -39,10 +40,11 @@ public class TrialRow
     public double mouseXPixels;
     public double mouseYPixels;
 
-    // correct when the choice is the target, incorrect when it is the other spout, noResponse with none.
+    // correct when the choice is the target, incorrect when it is the other spout; with none, auto on an auto-reward trial (the
+    // auto-reward answered it), else noResponse.
     public static string Outcome(string choice, Trial trial)
     {
-        if (choice == Choice.NoResponse) return TrialOutcomes.NoResponse;
+        if (choice == Choice.NoResponse) return trial.autoReward ? TrialOutcomes.Auto : TrialOutcomes.NoResponse;
         return choice == trial.target ? TrialOutcomes.Correct : TrialOutcomes.Incorrect;
     }
 
@@ -59,11 +61,12 @@ public class TrialRow
     }
 
     // The trial's row at its outcome, the choice made now (times.Now: the lick, or the end of the response window). A correct
-    // trial is rewarded; every other is penalised, at its kind's cost. The shared block's times are the trial loop's (TrialTimes).
+    // trial, and an auto one (an auto-reward trial's miss), is rewarded at the target's valve; every other is penalised, at its
+    // kind's cost. The shared block's times are the trial loop's (TrialTimes).
     public static TrialRow Build(string choice, Trial trial, TrialTimes times)
     {
         var outcome = Outcome(choice, trial);
-        var rewarded = outcome == TrialOutcomes.Correct;
+        var rewarded = outcome == TrialOutcomes.Correct || outcome == TrialOutcomes.Auto;
         var cost = rewarded ? null : Cost(choice == Choice.NoResponse ? PenaltyKind.NoResponse : PenaltyKind.Incorrect, trial.values);
         var row = new TrialRow
         {
@@ -71,6 +74,7 @@ public class TrialRow
             outcome = outcome,
             trialConditionId = trial.trialConditionId,
             trialCombinationId = trial.trialCombinationId,
+            autoReward = trial.autoReward,
             target = trial.target,
             choice = choice,
             choiceTime = choice == Choice.NoResponse ? double.NaN : times.Now,

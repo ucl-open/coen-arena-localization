@@ -98,7 +98,7 @@ public class TrialRulesTests
         {
             StringAssert.Contains(Fixture.Refusal(Fixture.Text(c[0], c[1])), c[2], c[0]);
         }
-        StringAssert.Contains(Fixture.Refusal(Fixture.Text(@"(?ms)^    noResponse:.*?(?=^  startZone:)", "    noResponse: null\n")), "penalty.noResponse must be given");
+        StringAssert.Contains(Fixture.Refusal(Fixture.Text(@"(?ms)^    noResponse:.*?(?=^  startZone:)", "    noResponse: null\n")), "penalty.noResponse is null, but this task penalises a miss");
     }
 
     [TestMethod]
@@ -237,6 +237,38 @@ public class TrialRulesTests
         Assert.IsTrue(double.IsNaN(miss.Row.Value.choiceTime));
         Assert.AreEqual(4.0, miss.PenaltyTimeoutSeconds, "penalty.noResponse's");
         Assert.AreEqual(8.0, miss.Row.Harp());
+    }
+
+    [TestMethod]
+    public void AnAutoRewardTrialsMissIsRewardedAtTheTargetsValve()
+    {
+        // Every trial auto-rewarded: penalty.noResponse may be null, as no miss is penalised.
+        var rules = Fixture.Rules(Fixture.Text(@"autoRewardProbability: \[0.0\]", "autoRewardProbability: [1.0]", @"(?ms)^    noResponse:.*?(?=^  startZone:)", "    noResponse: null\n",
+            @"maxRepeats: 0 ", "maxRepeats: 2 ", @"repeatOn: never ", "repeatOn: notCorrect "));
+        var t = rules.Draw(null);
+        Assert.IsTrue(t.autoReward);
+        var miss = rules.ResponseEnd(t, Fixture.Times(8.0, 3.0));
+        var row = miss.Row.Value;
+        Assert.AreEqual(TrialOutcomes.Auto, row.outcome);
+        Assert.AreEqual(Choice.NoResponse, row.choice);
+        Assert.IsTrue(row.autoReward && row.rewarded && !row.penalised);
+        Assert.AreEqual(0.0, row.penaltyTimeoutSeconds);
+        Assert.AreEqual(t.target, miss.Reward.Item1, "at the target's valve");
+        Assert.AreEqual(3.0, miss.Reward.Item2);
+        Assert.AreEqual(0, rules.Draw(miss).repeatCount, "an auto trial is never repeated, even on notCorrect");
+        // A lick keeps its outcome: at the other spout incorrect, penalised.
+        var t2 = rules.Draw(null);
+        var wrong = rules.Lick(t2, t2.target == TargetWords.Left ? 1 : 0, Fixture.Times(3.5, 3.0), new List<TileLight>());
+        Assert.AreEqual(TrialOutcomes.Incorrect, wrong.Row.Value.outcome);
+        Assert.IsTrue(wrong.Penalised && !wrong.Rewarded && wrong.Row.Value.autoReward);
+        // Drawn per trial with autoRewardProbability; 0, the task file's, never.
+        var half = Fixture.Rules(Fixture.Text(@"autoRewardProbability: \[0.0\]", "autoRewardProbability: [0.5]"));
+        var auto = Enumerable.Range(0, 400).Count(_ => half.Draw(null).autoReward);
+        Assert.IsTrue(auto > 150 && auto < 250, auto + " of 400");
+        var never = Fixture.Rules(Fixture.Text());
+        Assert.IsFalse(Enumerable.Range(0, 100).Any(_ => never.Draw(null).autoReward));
+        Assert.AreEqual(TrialOutcomes.NoResponse, never.ResponseEnd(never.Draw(null), Fixture.Times(8.0, 3.0)).Row.Value.outcome);
+        StringAssert.Contains(Fixture.Refusal(Fixture.Text(@"autoRewardProbability: \[0.0\]", "autoRewardProbability: [1.5]")), "autoRewardProbability is 1.5, not from 0 to 1");
     }
 
     [TestMethod]

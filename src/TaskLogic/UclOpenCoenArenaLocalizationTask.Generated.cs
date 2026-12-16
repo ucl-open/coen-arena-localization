@@ -1606,6 +1606,8 @@ namespace UclOpenCoenArenaLocalizationTask
     
         private Reward _reward;
     
+        private System.Collections.Generic.List<double> _autoRewardProbability;
+    
         private Penalty _penalty;
     
         private Target? _target;
@@ -1622,6 +1624,7 @@ namespace UclOpenCoenArenaLocalizationTask
             _trialStructure = new TrialStructure();
             _visualStimulus = new VisualStimulus();
             _reward = new Reward();
+            _autoRewardProbability = new System.Collections.Generic.List<double>();
             _penalty = new Penalty();
             _startZone = new StartZone();
             _stimulus = new Stimulus();
@@ -1636,6 +1639,7 @@ namespace UclOpenCoenArenaLocalizationTask
             _trialStructure = other._trialStructure;
             _visualStimulus = other._visualStimulus;
             _reward = other._reward;
+            _autoRewardProbability = other._autoRewardProbability;
             _penalty = other._penalty;
             _target = other._target;
             _startZone = other._startZone;
@@ -1758,14 +1762,31 @@ namespace UclOpenCoenArenaLocalizationTask
         }
     
         /// <summary>
-        /// What a penalised trial costs, by its kind (coen_rigs.core.task Penalty): penalty.incorrect after a lick at the other spout, penalty.noResponse after a miss. The arena has no speakers and no projector: each sound is mute and each flash 0
+        /// Probability that a trial is an auto-reward trial (logged as autoReward; the lab's AutoReward block): its miss is rewarded at the target's spout (outcome auto) instead of penalised, and is never repeated; a lick at either spout keeps its outcome; 0: never, 1: every trial
+        /// </summary>
+        [System.Xml.Serialization.XmlIgnoreAttribute()]
+        [Newtonsoft.Json.JsonPropertyAttribute("autoRewardProbability")]
+        [YamlDotNet.Serialization.YamlMemberAttribute(Alias="autoRewardProbability")]
+        [System.ComponentModel.DescriptionAttribute(@"Probability that a trial is an auto-reward trial (logged as autoReward; the lab's AutoReward block): its miss is rewarded at the target's spout (outcome auto) instead of penalised, and is never repeated; a lick at either spout keeps its outcome; 0: never, 1: every trial")]
+        public System.Collections.Generic.List<double> AutoRewardProbability
+        {
+            get
+            {
+                return _autoRewardProbability;
+            }
+            set
+            {
+                _autoRewardProbability = value;
+            }
+        }
+    
+        /// <summary>
+        /// What a penalised trial costs, by its kind (coen_rigs.core.task Penalty): penalty.incorrect after a lick at the other spout, penalty.noResponse after a miss (a miss on an auto-reward trial is rewarded instead, so with autoRewardProbability 1 it may be null). The arena has no speakers and no projector: each sound is mute and each flash 0
         /// </summary>
         [System.Xml.Serialization.XmlIgnoreAttribute()]
         [Newtonsoft.Json.JsonPropertyAttribute("penalty", Required=Newtonsoft.Json.Required.Always)]
         [YamlDotNet.Serialization.YamlMemberAttribute(Alias="penalty")]
-        [System.ComponentModel.DescriptionAttribute("What a penalised trial costs, by its kind (coen_rigs.core.task Penalty): penalty." +
-            "incorrect after a lick at the other spout, penalty.noResponse after a miss. The " +
-            "arena has no speakers and no projector: each sound is mute and each flash 0")]
+        [System.ComponentModel.DescriptionAttribute(@"What a penalised trial costs, by its kind (coen_rigs.core.task Penalty): penalty.incorrect after a lick at the other spout, penalty.noResponse after a miss (a miss on an auto-reward trial is rewarded instead, so with autoRewardProbability 1 it may be null). The arena has no speakers and no projector: each sound is mute and each flash 0")]
         public Penalty Penalty
         {
             get
@@ -1872,6 +1893,7 @@ namespace UclOpenCoenArenaLocalizationTask
             stringBuilder.Append("TrialStructure = " + _trialStructure + ", ");
             stringBuilder.Append("VisualStimulus = " + _visualStimulus + ", ");
             stringBuilder.Append("Reward = " + _reward + ", ");
+            stringBuilder.Append("AutoRewardProbability = " + _autoRewardProbability + ", ");
             stringBuilder.Append("Penalty = " + _penalty + ", ");
             stringBuilder.Append("Target = " + _target + ", ");
             stringBuilder.Append("StartZone = " + _startZone + ", ");

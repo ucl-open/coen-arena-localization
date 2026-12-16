@@ -33,6 +33,7 @@ taskParameters:
     largeProbability: [0.0]  # 0: no large rewards
     tone:
       levelDbfs: [mute]      # no speakers: only mute
+  autoRewardProbability: [0.0]  # chance a trial's miss is rewarded at the target's spout (outcome auto); 0: never
   penalty:
     incorrect:               # a lick at the other spout
       timeoutSeconds: [2.0]  # s before the next interval

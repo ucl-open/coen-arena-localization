@@ -16,7 +16,7 @@ using LabEvent = CoenRigs.Trials.TrialEvent<Trial, TileLight, TrialOutcome>;
 [assembly: System.Runtime.CompilerServices.InternalsVisibleTo("Extensions.Tests")]
 
 /// <summary>One trial as drawn: the lab's conditioned trial (CoenRigs.Trials ConditionedTrial: trialNumber, trialType,
-/// trialConditionId, trialCombinationId, itiSeconds, rewardOfferedUl) and this task's own; its fields are named as the trial
+/// trialConditionId, trialCombinationId, itiSeconds, rewardOfferedUl, autoReward) and this task's own; its fields are named as the trial
 /// log's columns. Every other value is its combination's (values), read per trial.</summary>
 public class Trial : ConditionedTrial
 {
@@ -234,7 +234,10 @@ public class TrialDraw
         if (task.StartZone.DwellSeconds.Any(d => !(d >= 0 && d <= 10))) problems.Add("startZone.dwellSeconds must each be 0 to 10");
         Mute(problems, "reward.tone.levelDbfs", task.Reward.Tone == null ? new List<object>() : task.Reward.Tone.LevelDbfs);
         PenaltyCost(problems, "penalty.incorrect", task.Penalty.Incorrect);
-        PenaltyCost(problems, "penalty.noResponse", task.Penalty.NoResponse);
+        // A miss is penalised unless every trial is auto-rewarded (task.py's same rule), so penalty.noResponse may be null only then.
+        if (task.Penalty.NoResponse != null) PenaltyCost(problems, "penalty.noResponse", task.Penalty.NoResponse);
+        problems.AddRange(Penalties.Problems(task.AutoRewardProbability.Any(a => a < 1), task.Penalty.NoResponse != null));
+        foreach (var probability in task.AutoRewardProbability) problems.AddRange(TaskBlocks.AutoRewardProblems(probability));
         var structure = task.TrialStructure;
         if (structure.StimulusToResponseWindowSeconds.Any(v => !(v >= 0) || double.IsInfinity(v))) problems.Add("trialStructure.stimulusToResponseWindowSeconds must each be a finite number, 0 or more");
         if (structure.ResponseWindowSeconds.Contains(null)) problems.Add("trialStructure.responseWindowSeconds must be given: this task's response window always closes");
@@ -285,14 +288,15 @@ public class TrialDraw
         return trial;
     }
 
-    // The repeat rule is the repeated trial's combination's (repeats.maxRepeats, repeats.repeatOn).
+    // The repeat rule is the repeated trial's combination's (repeats.maxRepeats, repeats.repeatOn). An auto trial (an auto-reward
+    // trial's miss, rewarded) never repeats: it is neither a noResponse nor a notCorrect.
     bool ShouldRepeat(string outcome)
     {
         var repeats = last.values.Repeats;
         if (last.repeatCount >= repeats.MaxRepeats) return false;
         switch (repeats.RepeatOn)
         {
-            case RepeatOn.NotCorrect: return outcome != TrialOutcomes.Correct;
+            case RepeatOn.NotCorrect: return outcome != TrialOutcomes.Correct && outcome != TrialOutcomes.Auto;
             case RepeatOn.NoResponse: return outcome == TrialOutcomes.NoResponse;
             default: return false;
         }
@@ -313,6 +317,7 @@ public class TrialDraw
             trialType = condition.TrialType,
             target = TargetWord(p.Target.Value),
         };
+        trial.autoReward = random.NextDouble() < p.AutoRewardProbability[0];
         var large = random.NextDouble() < p.Reward.LargeProbability[0];
         var size = p.Reward.SizeUl[0];
         trial.rewardOfferedUl = large ? size * p.Reward.LargeMultiplier[0] : size;
@@ -374,8 +379,8 @@ public class TrialOutcome : CoenRigs.Trials.TrialOutcome<TrialRow>
 {
     TrialOutcome(TrialRow row, string instance, double penaltyLevelDbfs, double penaltyFlashRateHz) : base(row, instance, penaltyLevelDbfs, penaltyFlashRateHz) { }
 
-    /// <summary>The outcome of <paramref name="choice"/> (TrialRow.Build): correct rewards rewardOfferedUl at the valve rig.yml
-    /// names as the target (left or right); anything else is penalised at its kind's cost (TrialRow.Cost).</summary>
+    /// <summary>The outcome of <paramref name="choice"/> (TrialRow.Build): correct, and auto (an auto-reward trial's miss), reward
+    /// rewardOfferedUl at the valve rig.yml names as the target (left or right); anything else is penalised at its kind's cost (TrialRow.Cost).</summary>
     public static TrialOutcome At(string choice, Trial trial, TrialTimes times)
     {
         var row = TrialRow.Build(choice, trial, times);
@@ -389,8 +394,8 @@ public class TrialOutcome : CoenRigs.Trials.TrialOutcome<TrialRow>
 /// gate, the response window and the timeout are the loop's): the draw (TrialDraw), each trial's timing from the task file,
 /// and the response rule. The stimulus lights the trial's tile (an Update event carrying its TileLight); the first lick in the
 /// response window, stimulusToResponseWindowSeconds after the stimulus for responseWindowSeconds, is the choice (spout 0 left,
-/// 1 right) and ends the trial: correct at the target's spout, else incorrect; none by the window's end is noResponse. A lick
-/// before the window is not counted.
+/// 1 right) and ends the trial: correct at the target's spout, else incorrect; none by the window's end is noResponse, or auto
+/// on an auto-reward trial, rewarded at the target's spout. A lick before the window is not counted.
 /// </summary>
 public class TrialRules : ITrialRules<Trial, TileLight, TrialOutcome>
 {

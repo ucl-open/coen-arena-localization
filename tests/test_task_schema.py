@@ -135,9 +135,18 @@ def test_no_speakers_and_no_projector():
         _with(penalty={**_data()["penalty"], "noResponse": {"timeoutSeconds": [2.0], "sound": {"levelDbfs": ["mute"]}, "flash": {"brightness": [0.5]}}})
 
 
-def test_every_miss_is_penalised_so_it_needs_its_cost():
+def test_every_miss_is_penalised_so_it_needs_its_cost_unless_every_trial_is_auto_rewarded():
     with pytest.raises(ValidationError, match="noResponse|no_response"):
         _with(penalty={**_data()["penalty"], "noResponse": None})
+    with pytest.raises(ValidationError, match="no_response"):
+        _with(penalty={**_data()["penalty"], "noResponse": None}, autoRewardProbability=[1.0, 0.5])
+    _with(penalty={**_data()["penalty"], "noResponse": None}, autoRewardProbability=[1.0])
+
+
+@pytest.mark.parametrize("probability", [[-0.1], [1.5], []])
+def test_auto_reward_probability_is_a_list_from_0_to_1(probability):
+    with pytest.raises(ValidationError):
+        _with(autoRewardProbability=probability)
 
 
 def test_the_response_window_always_closes():

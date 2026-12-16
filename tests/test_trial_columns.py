@@ -1,4 +1,4 @@
-"""schemas/trial-columns.yml starts with the lab's shared block, its core with the quietWait and conditions blocks
+"""schemas/trial-columns.yml starts with the lab's shared block, its core with the quietWait, conditions and autoReward blocks
 (coen_rigs.trials.trials), word for word; its columns are TrialRow's fields in order. schemas/position-columns.yml is
 PositionRow's, after harpTime."""
 
@@ -20,8 +20,8 @@ def _fields(path: Path, cls: str) -> list[str]:
 
 
 def test_the_trial_columns_start_with_the_shared_block():
-    assert shared_block_problems(TRIALS, ("quietWait", "conditions")) == []
-    assert TRIALS["outcome"]["values"] == ["correct", "incorrect", "noResponse"]
+    assert shared_block_problems(TRIALS, ("quietWait", "conditions", "autoReward")) == []
+    assert TRIALS["outcome"]["values"] == ["correct", "incorrect", "noResponse", "auto"]
     assert TRIALS["choice"]["values"] == ["left", "right", "noResponse"]
     assert TRIALS["target"]["values"] == ["left", "right"]
     assert "start zone" in TRIALS["quietWaitSeconds"]["note"]

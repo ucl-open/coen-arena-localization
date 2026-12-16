@@ -617,9 +617,23 @@
           "$ref": "#/$defs/Reward",
           "description": "Reward delivery"
         },
+        "autoRewardProbability": {
+          "default": [
+            0.0
+          ],
+          "description": "Probability that a trial is an auto-reward trial (logged as autoReward; the lab's AutoReward block): its miss is rewarded at the target's spout (outcome auto) instead of penalised, and is never repeated; a lick at either spout keeps its outcome; 0: never, 1: every trial",
+          "items": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "AutoRewardProbability",
+          "type": "array"
+        },
         "penalty": {
           "$ref": "#/$defs/Penalty",
-          "description": "What a penalised trial costs, by its kind (coen_rigs.core.task Penalty): penalty.incorrect after a lick at the other spout, penalty.noResponse after a miss. The arena has no speakers and no projector: each sound is mute and each flash 0"
+          "description": "What a penalised trial costs, by its kind (coen_rigs.core.task Penalty): penalty.incorrect after a lick at the other spout, penalty.noResponse after a miss (a miss on an auto-reward trial is rewarded instead, so with autoRewardProbability 1 it may be null). The arena has no speakers and no projector: each sound is mute and each flash 0"
         },
         "target": {
           "anyOf": [

@@ -162,10 +162,18 @@ class UclOpenCoenArenaLocalizationTaskParameters(TaskParameters, ct.ConditionedT
     trial_structure: TrialStructure = Field(description="Timing of each trial")
     visual_stimulus: VisualStimulus = Field(description="The lit tile")
     reward: Reward = Field(description="Reward delivery")
+    auto_reward_probability: Many[Annotated[Double, Field(ge=0, le=1)]] = Field(
+        default=[0.0],
+        description=(
+            "Probability that a trial is an auto-reward trial (logged as autoReward; the lab's AutoReward block): its miss is rewarded at "
+            "the target's spout (outcome auto) instead of penalised, and is never repeated; a lick at either spout keeps its outcome; 0: never, 1: every trial"
+        ),
+    )
     penalty: Penalty = Field(
         description=(
             "What a penalised trial costs, by its kind (coen_rigs.core.task Penalty): penalty.incorrect after a lick at the other spout, "
-            "penalty.noResponse after a miss. The arena has no speakers and no projector: each sound is mute and each flash 0"
+            "penalty.noResponse after a miss (a miss on an auto-reward trial is rewarded instead, so with autoRewardProbability 1 it may be null). "
+            "The arena has no speakers and no projector: each sound is mute and each flash 0"
         )
     )
     target: Target | None = Field(default=None, description="The spout a trial rewards, left or right, set by every trial condition and never by the task")
@@ -206,8 +214,8 @@ class UclOpenCoenArenaLocalizationTaskParameters(TaskParameters, ct.ConditionedT
         s, stimulus = self.trial_structure, self.stimulus
         if None in s.response_window_seconds:
             raise ValueError("trial_structure.response_window_seconds must be given: this task's response window always closes")
-        # Every miss is penalised (penalty.noResponse), so it must have its cost.
-        self.penalty.check_misses(True)
+        # A miss is penalised (penalty.noResponse) unless every trial is auto-rewarded (TrialDraw.Check's same rule).
+        self.penalty.check_misses(min(self.auto_reward_probability) < 1)
         if not single(s.iti_min_seconds, s.stimulus_to_response_window_seconds, s.response_window_seconds, stimulus.duration_seconds,
                       stimulus.response_to_stimulus_off_seconds):
             return self
