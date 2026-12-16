@@ -83,7 +83,7 @@ public class TrialRulesTests
             new[] { @"responseWindowSeconds: \[5.0\]", "responseWindowSeconds: [null]", "responseWindowSeconds must be given" },
             new[] { @"(?m)^  startZone:", "  target: left\n  startZone:", "target is each trial condition's" },
             new[] { @"set: \{ target: right, ", "set: { ", "needs a target in its set" },
-            new[] { @"responseToStimulusOffSeconds: \[0\]", "responseToStimulusOffSeconds: [null]", "both null: the lit tile must go off" },
+            new[] { @"responseToStimulusOffSeconds: \[0\]", "responseToStimulusOffSeconds: [null]", "are both null" },
             new[] { @"maxRepeats: 0 ", "maxRepeats: 2 ", "repeats.repeatOn never needs repeats.maxRepeats 0" },
         };
         foreach (var c in cases)

@@ -248,7 +248,6 @@ public class TrialDraw
         foreach (var p in TaskBlocks.ItiProblems(structure.ItiMinSeconds[0], structure.ItiMaxSeconds[0])) problems.Add("trialStructure." + p);
         var duration = task.Stimulus.DurationSeconds[0];
         var after = task.Stimulus.ResponseToStimulusOffSeconds[0];
-        if (duration == null && after == null) problems.Add("stimulus.durationSeconds and stimulus.responseToStimulusOffSeconds are both null: the lit tile must go off");
         var opening = structure.StimulusToResponseWindowSeconds[0];
         var window0 = structure.ResponseWindowSeconds[0];
         if (window0 != null)

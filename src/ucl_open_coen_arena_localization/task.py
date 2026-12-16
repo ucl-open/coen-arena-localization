@@ -206,8 +206,6 @@ class UclOpenCoenArenaLocalizationTaskParameters(TaskParameters, ct.ConditionedT
         if not single(s.iti_min_seconds, s.stimulus_to_response_window_seconds, s.response_window_seconds, stimulus.duration_seconds,
                       stimulus.response_to_stimulus_off_seconds):
             return self
-        if stimulus.duration_seconds[0] is None and stimulus.response_to_stimulus_off_seconds[0] is None:
-            raise ValueError("stimulus.duration_seconds and stimulus.response_to_stimulus_off_seconds are both null: the lit tile must go off")
         opening = s.stimulus_to_response_window_seconds[0]
         # The soonest outcome is the window's opening (a choice there ends the trial), and the shortest outcome to next
         # interval 0 (a correct choice).
