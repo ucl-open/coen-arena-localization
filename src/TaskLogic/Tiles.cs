@@ -1,6 +1,12 @@
+﻿using Bonsai;
+using CoenRigs.Core;
+using CoenRigs.Devices;
+using CoenRigs.Rigs;
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Linq;
+using System.Reactive.Linq;
 
 /// <summary>Tile names as the workflow passes them in: rig.yml's ledArena.main tiles (and spoutTiles' valves), comma separated,
 /// mapped onto an operator's property, so this C# names no rig type and no fixed tile.</summary>
@@ -38,6 +44,12 @@ public class ArenaLayout
     /// <summary>Gets the valves spoutTiles names a tile for (left, right).</summary>
     public IList<string> SpoutValves { get; private set; }
 
+    /// <summary>Gets the tiles as one comma-separated list, for an operator's Tiles property.</summary>
+    public string TileList { get { return string.Join(",", Tiles); } }
+
+    /// <summary>Gets the spout valves as one comma-separated list, for CheckTaskAtGo's SpoutValves.</summary>
+    public string SpoutValveList { get { return string.Join(",", SpoutValves); } }
+
     /// <summary>Why <paramref name="tile"/> at <paramref name="path"/> cannot be lit on this rig, or null.</summary>
     public string TileProblem(string path, string tile)
     {
@@ -48,6 +60,45 @@ public class ArenaLayout
     public string TargetProblem(string target)
     {
         return SpoutValves.Contains(target) ? null : string.Format("target {0} has no entry in rig.yml's ledArena.main.spoutTiles ({1})", target, string.Join(", ", SpoutValves));
+    }
+}
+
+/// <summary>The arena's names from its rig.yml entry (LedArena-Main): its tiles, in rig.yml's order, and the valves its spoutTiles
+/// names, as an <see cref="ArenaLayout"/> whose TileList and SpoutValveList main.bonsai maps onto TileMapper and CheckTaskAtGo.</summary>
+[Combinator]
+[Description("The LED arena's tile names and spoutTiles valves from its rig.yml entry (LedArena-Main), as an ArenaLayout: TileList and SpoutValveList, comma separated, for TileMapper's Tiles and CheckTaskAtGo's Tiles and SpoutValves. An entry with no tiles or no spoutTiles is refused.")]
+[WorkflowElementCategory(ElementCategory.Transform)]
+public class ArenaNames
+{
+    public IObservable<ArenaLayout> Process(IObservable<NamedDevice<LedArena>> source)
+    {
+        return source.Select(arena => Layout(arena.Settings));
+    }
+
+    /// <summary>The layout of one arena entry.</summary>
+    public static ArenaLayout Layout(LedArena arena)
+    {
+        return new ArenaLayout(arena.Tiles == null ? "" : string.Join(",", arena.Tiles.Keys),
+            arena.SpoutTiles == null ? "" : string.Join(",", arena.SpoutTiles.Keys));
+    }
+}
+
+/// <summary>Each <see cref="TileLight"/> as the LED arena's frame against its rig.yml entry (LedFrame.FromTiles): the tile lit
+/// in its colour, every other LED off; off, every LED off.</summary>
+[Combinator]
+[Description("Each TileLight with the LED arena (WithLatestFrom LedArena-Main) as the arena's frame (lib-coen-rigs LedFrame.FromTiles against its rig.yml entry): the tile lit in its colour, every other LED off; off, every LED off. Send it into LedArena-Main.Commands.")]
+[WorkflowElementCategory(ElementCategory.Transform)]
+public class ArenaFrame
+{
+    public IObservable<LedFrame> Process(IObservable<Tuple<TileLight, NamedDevice<LedArena>>> source)
+    {
+        return source.Select(pair => Frame(pair.Item1, pair.Item2.Settings));
+    }
+
+    /// <summary>The frame showing <paramref name="light"/> on <paramref name="arena"/>.</summary>
+    public static LedFrame Frame(TileLight light, LedArena arena)
+    {
+        return LedFrame.FromTiles(arena, light.Tile, (byte)light.Red, (byte)light.Green, (byte)light.Blue);
     }
 }
 

@@ -181,6 +181,31 @@ public class TileMapperTests
         Assert.ThrowsException<ArgumentException>(() => new TileMapping(new[] { "tile01", "tile01" }, 100, 1));
         Assert.ThrowsException<ArgumentException>(() => new TileMapping(new[] { "tile01", "" }, 100, 1));
     }
+
+    [TestMethod]
+    public void TheArenasNamesAndFramesComeFromItsRigEntry()
+    {
+        var arena = new CoenRigs.Rigs.LedArena
+        {
+            LedCount = 6,
+            Tiles = new Dictionary<string, CoenRigs.Rigs.LedTile>
+            {
+                { "north", new CoenRigs.Rigs.LedTile { FirstLed = 0, LedCount = 2 } },
+                { "south", new CoenRigs.Rigs.LedTile { FirstLed = 2, LedCount = 4 } },
+            },
+            SpoutTiles = new Dictionary<string, string> { { "left", "north" }, { "right", "south" } },
+        };
+        var layout = new ArenaNames().Process(Observable.Return(new CoenRigs.Core.NamedDevice<CoenRigs.Rigs.LedArena>("LedArena-Main", arena))).Wait();
+        Assert.AreEqual("north,south", layout.TileList);
+        Assert.AreEqual("left,right", layout.SpoutValveList);
+        var frame = ArenaFrame.Frame(new TileLight("south", 10, 20, 30), arena);
+        CollectionAssert.AreEqual(new[] { false, false, true, true, true, true }, frame.On.ToArray());
+        Assert.AreEqual(20, frame.Green);
+        Assert.IsFalse(ArenaFrame.Frame(TileLight.Off, arena).On.Any(on => on), "off: every LED off");
+        Assert.ThrowsException<ArgumentException>(() => ArenaFrame.Frame(new TileLight("east", 1, 1, 1), arena));
+        arena.SpoutTiles = null;
+        StringAssert.Contains(Assert.ThrowsException<InvalidOperationException>(() => ArenaNames.Layout(arena)).Message, "spoutTiles");
+    }
 }
 
 [TestClass]
