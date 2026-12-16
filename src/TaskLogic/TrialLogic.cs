@@ -22,7 +22,7 @@ public class Trial : ConditionedTrial
 {
     public string target;                 // left or right (TargetWords), the spout and valve it rewards
     public int repeatCount;               // 0 for a new draw
-    public string stimulusTile;           // the tile lit, tile01 to tile25
+    public string stimulusTile;           // the tile lit, by its rig.yml name
     public int stimulusRed;               // its colour after brightness, each 0 to 255
     public int stimulusGreen;
     public int stimulusBlue;
@@ -75,13 +75,19 @@ public class ReadTask
 }
 
 [Combinator]
-[Description("Checks the task at Go and gives the trials' rules (TrialRules, tested C#): curriculum is present and well formed, each trial condition builds and the draw's rules hold for the task and every condition (TrialDraw.CheckTask). Input: the task file's text. Stops the workflow naming every problem.")]
+[Description("Checks the task at Go and gives the trials' rules (TrialRules, tested C#): curriculum is present and well formed, each trial condition builds, the draw's rules hold for the task and every condition (TrialDraw.CheckTask), and every tile and target is the rig's (Tiles, SpoutValves: rig.yml's ledArena.main, mapped in the workflow). Input: the task file's text. Stops the workflow naming every problem.")]
 [WorkflowElementCategory(ElementCategory.Transform)]
 public class CheckTaskAtGo
 {
+    [Description("The rig's tiles, comma separated (rig.yml's ledArena.main.tiles, mapped from LedArena-Main); blank, unset, is refused at Go.")]
+    public string Tiles { get; set; }
+
+    [Description("The valves rig.yml's ledArena.main.spoutTiles names a tile for, comma separated (left, right; mapped from LedArena-Main); blank, unset, is refused at Go.")]
+    public string SpoutValves { get; set; }
+
     public IObservable<TrialRules> Process(IObservable<string> source)
     {
-        return source.Take(1).Select(text => new TrialRules(text));
+        return source.Take(1).Select(text => new TrialRules(text, new ArenaLayout(Tiles, SpoutValves)));
     }
 }
 
@@ -110,23 +116,25 @@ public class TrialDraw
     /// <summary>The conditions as built at Go, in trialConditions' order.</summary>
     public IList<BuiltTrialCondition> Conditions { get { return conditions; } }
 
-    /// <summary>The draw of a task file's text (as rig-control wrote it at launch); throws naming every problem.</summary>
-    public TrialDraw(string taskText)
+    /// <summary>The draw of a task file's text (as rig-control wrote it at launch) on the rig's arena; throws naming every problem.</summary>
+    public TrialDraw(string taskText, ArenaLayout arena)
     {
-        conditions = CheckTask(taskText, out task);
+        conditions = CheckTask(taskText, arena, out task);
         Seed = RngSeed.Resolve(task.RngSeed);
         random = new Random(Seed);
     }
 
     /// <summary>The task the text holds and its conditions as drawn (CoenRigs.Trials TrialConditions.Build); throws unless the
-    /// task file's curriculum is present and well formed and the task and every condition can be run, naming every problem.</summary>
-    public static List<BuiltTrialCondition> CheckTask(string taskText, out TaskParameters task)
+    /// task file's curriculum is present and well formed and the task and every condition can be run on the rig's arena (every
+    /// tile one of its tiles, every target a valve its spoutTiles names), naming every problem.</summary>
+    public static List<BuiltTrialCondition> CheckTask(string taskText, ArenaLayout arena, out TaskParameters task)
     {
+        if (arena == null) throw new ArgumentNullException("arena");
         task = TaskYaml.Read<UclOpenCoenArenaLocalizationTaskLogic>(taskText).TaskParameters;
         var curriculumProblem = CurriculumCheck.Problem(task.Curriculum);
         if (curriculumProblem != null) throw new InvalidOperationException("The task file's curriculum " + curriculumProblem + ": launch it from app-rig-control, which writes the stage's values and fills it.");
         var problems = new List<string>();
-        Check(problems, task);
+        Check(problems, task, arena);
         if (task.Target != null) problems.Add("target is each trial condition's (its set's target), not the task's");
         var built = problems.Count == 0 ? TrialConditions.Build(taskText, task, t => TaskYaml.Read<UclOpenCoenArenaLocalizationTaskLogic>(t).TaskParameters, Schema, problems) : null;
         if (built != null)
@@ -137,8 +145,9 @@ public class TrialDraw
                 foreach (var combination in condition.Combinations)
                 {
                     var own = new List<string>();
-                    Check(own, combination.Task);
+                    Check(own, combination.Task, arena);
                     if (combination.Task.Target == null) own.Add("needs a target in its set");
+                    else own.AddRange(new[] { arena.TargetProblem(TargetWord(combination.Task.Target.Value)) }.Where(p => p != null));
                     problems.AddRange(own.Select(p => condition.Where + (combination.Picks.Length == 0 ? "" : " with " + combination.Picks) + ": " + p));
                 }
             }
@@ -200,7 +209,7 @@ public class TrialDraw
     // (task.py), but the repeats rule is checked here too. Every task value is a list: each entry is checked on its own, and the
     // rules between fields only where every list holds one entry, as in each combination, which CheckTask checks with this
     // same method.
-    static void Check(List<string> problems, TaskParameters task)
+    static void Check(List<string> problems, TaskParameters task, ArenaLayout arena)
     {
         if (task.Repeats == null || task.Stimulus == null || task.VisualStimulus == null || task.TrialStructure == null || task.Reward == null
             || task.Penalty == null || task.StartZone == null)
@@ -219,10 +228,7 @@ public class TrialDraw
         else if (task.Repeats.RepeatOn == RepeatOn.Never && task.Repeats.MaxRepeats > 0) problems.Add("repeats.repeatOn never needs repeats.maxRepeats 0");
         else if (task.Repeats.RepeatOn != RepeatOn.Never && task.Repeats.MaxRepeats == 0) problems.Add("repeats.maxRepeats 0 needs repeats.repeatOn never");
         var visual = task.VisualStimulus;
-        foreach (var tile in visual.Tile.Concat(task.StartZone.Tile))
-        {
-            if (!TileNames.IsName(tile)) problems.Add(string.Format("{0} is not a tile (tile01 to tile25)", tile));
-        }
+        problems.AddRange(visual.Tile.Select(t => arena.TileProblem("visualStimulus.tile", t)).Concat(task.StartZone.Tile.Select(t => arena.TileProblem("startZone.tile", t))).Where(p => p != null));
         if (visual.Red.Concat(visual.Green).Concat(visual.Blue).Any(c => c < 0 || c > 255)) problems.Add("visualStimulus.red, green and blue must each be 0 to 255");
         if (visual.Brightness.Any(b => !(b >= 0 && b <= 1))) problems.Add("visualStimulus.brightness must each be 0 to 1");
         if (task.StartZone.DwellSeconds.Any(d => !(d >= 0 && d <= 10))) problems.Add("startZone.dwellSeconds must each be 0 to 10");
@@ -305,7 +311,7 @@ public class TrialDraw
             trialCombinationId = combination.Id,
             trialConditionId = index,
             trialType = condition.TrialType,
-            target = p.Target.Value == UclOpenCoenArenaLocalizationTask.Target.Right ? TargetWords.Right : TargetWords.Left,
+            target = TargetWord(p.Target.Value),
         };
         var large = random.NextDouble() < p.Reward.LargeProbability[0];
         var size = p.Reward.SizeUl[0];
@@ -318,6 +324,12 @@ public class TrialDraw
         trial.startZoneTile = p.StartZone.Tile[0];
         trial.startZoneDwellSeconds = p.StartZone.DwellSeconds[0];
         return trial;
+    }
+
+    /// <summary>The target column's word (TargetWords) for the task file's target.</summary>
+    static string TargetWord(UclOpenCoenArenaLocalizationTask.Target target)
+    {
+        return target == UclOpenCoenArenaLocalizationTask.Target.Right ? TargetWords.Right : TargetWords.Left;
     }
 
     /// <summary>A colour channel after brightness: value times brightness, rounded half away from zero, 0 to 255.</summary>
@@ -384,10 +396,10 @@ public class TrialRules : ITrialRules<Trial, TileLight, TrialOutcome>
     volatile StartZoneSpec currentStartZone;
     volatile PositionSample position;
 
-    /// <summary>The rules for a task file's text; throws naming every problem.</summary>
-    public TrialRules(string taskText)
+    /// <summary>The rules for a task file's text on the rig's arena (its tiles and spout valves); throws naming every problem.</summary>
+    public TrialRules(string taskText, ArenaLayout arena)
     {
-        draw = new TrialDraw(taskText);
+        draw = new TrialDraw(taskText, arena);
     }
 
     /// <summary>No laser in this task.</summary>
@@ -477,31 +489,62 @@ public class TrialRules : ITrialRules<Trial, TileLight, TrialOutcome>
 }
 
 [Combinator]
-[Description("Runs the trials (lib-coen-rigs TrialLoop on TrialRules, held by the start gate). Inputs: the rules, the Harp clock, the left and right lick states, the start gate (StartGate's) and the mouse's positions (MouseTracker's), whose latest at each stimulus the trial row logs.")]
+[Description("Runs the trials (lib-coen-rigs TrialLoop on TrialRules, held by the start gate), quiet from the first Harp clock tick after the controller's stop (as the dome tasks' ZapitDaqOpto.Observe): a lit tile goes off (StimulusOff), then Stopping is the last event. Inputs: the rules, the Harp clock, the left and right lick states, the start gate (StartGate's) and the mouse's positions (MouseTracker's), whose latest at each stimulus the trial row logs.")]
 [WorkflowElementCategory(ElementCategory.Combinator)]
 public class RunTrials
 {
     public IObservable<LabEvent> Process(IObservable<TrialRules> rules, IObservable<double> clock, IObservable<bool> lickLeft, IObservable<bool> lickRight,
         IObservable<bool> startGate, IObservable<PositionSample> positions)
     {
+        return Process(rules, clock, lickLeft, lickRight, startGate, positions, StopRequested);
+    }
+
+    /// <summary>The trials as above, quiet from the first clock tick on which <paramref name="stopRequested"/> is true (a test's stop).</summary>
+    internal IObservable<LabEvent> Process(IObservable<TrialRules> rules, IObservable<double> clock, IObservable<bool> lickLeft, IObservable<bool> lickRight,
+        IObservable<bool> startGate, IObservable<PositionSample> positions, Func<bool> stopRequested)
+    {
         return rules.Take(1).SelectMany(r =>
         {
-            var loop = TrialLoop.Observe<Trial, TileLight, TrialOutcome>(Observable.Return<ITrialRules<Trial, TileLight, TrialOutcome>>(r), clock,
-                new[] { lickLeft, lickRight }, null, startGate);
+            // TrialLoop has no overload with both a stopping input and a start gate but no opto system, so the loop is given one
+            // that is never used: no trial here is a laser trial (TrialRules.Laser is null), and the loop consults its opto system
+            // only for those.
+            var loop = TrialLoop.Observe<Trial, TileLight, TrialOutcome, double>(Observable.Return<ITrialRules<Trial, TileLight, TrialOutcome>>(r), clock,
+                new[] { lickLeft, lickRight }, NoOptoSystem.Instance, Observable.Never<OptoFeedback>(), null, clock.Where(_ => stopRequested()).Take(1), startGate);
             var feed = positions.Do(r.SetPosition).IgnoreElements().Select(_ => (LabEvent)null);
             return loop.Publish(events => events.Merge(feed.TakeUntil(events.LastOrDefaultAsync())));
         });
     }
+
+    /// <summary>Whether the controller has stopped the running experiment (CoenRigs.Control ControlState.StopReason, set as the stop
+    /// comes in); false with no ControlServer running (the editor, a test).</summary>
+    public static bool StopRequested()
+    {
+        var state = CoenRigs.Control.ControlState.Current;
+        return state != null && state.StopReason != null;
+    }
+}
+
+/// <summary>The opto system the trial loop is given for its stopping and start-gate overload: never consulted, as this task has no
+/// laser trials (TrialLoop refuses a laser trial before it would be).</summary>
+sealed class NoOptoSystem : OptoSystem
+{
+    public static readonly NoOptoSystem Instance = new NoOptoSystem();
+
+    public override string Name { get { return "no opto system"; } }
+    public override double ArmLeadSeconds { get { return 0; } }
+    public override bool ConfirmsStart { get { return false; } }
+    public override bool EndNeedsReply { get { return false; } }
 }
 
 [Combinator]
-[Description("What the LED arena shows, from the trial events: each Update's TileLight (the stimulus's tile), every tile off at StimulusOff and at Stopping. main.bonsai maps Tile, Red, Green and Blue onto the arena's command.")]
+[Description("What the LED arena shows, from the trial events: every tile off at the first event (trial 1's interval, so the arena's log starts with the trials), each Update's TileLight (the stimulus's tile), every tile off at StimulusOff and at Stopping. main.bonsai builds the arena's LedFrame from its Tile, Red, Green and Blue.")]
 [WorkflowElementCategory(ElementCategory.Transform)]
 public class ArenaLights
 {
     public IObservable<TileLight> Process(IObservable<LabEvent> source)
     {
-        return source.Where(e => e.Kind == TrialEventKind.Update || e.Kind == TrialEventKind.StimulusOff || e.Kind == TrialEventKind.Stopping)
-            .Select(e => e.Kind == TrialEventKind.Update ? e.Update : TileLight.Off);
+        return source.Publish(events => events.Take(1).Select(_ => TileLight.Off).Concat(
+            events.Where(e => e.Kind == TrialEventKind.Update || e.Kind == TrialEventKind.StimulusOff || e.Kind == TrialEventKind.Stopping)
+                .Select(e => e.Kind == TrialEventKind.Update ? e.Update : TileLight.Off)));
     }
 }

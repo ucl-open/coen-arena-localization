@@ -1,29 +1,53 @@
 using System;
-using System.Text.RegularExpressions;
+using System.Collections.Generic;
+using System.Linq;
 
-/// <summary>The arena's 25 floor tiles, tile01 to tile25, as rig.yml's LED arena names them (task.py TileName, the same pattern).</summary>
+/// <summary>Tile names as the workflow passes them in: rig.yml's ledArena.main tiles (and spoutTiles' valves), comma separated,
+/// mapped onto an operator's property, so this C# names no rig type and no fixed tile.</summary>
 public static class TileNames
 {
-    /// <summary>A tile's name: tile01 to tile25.</summary>
-    public const string Pattern = "^tile(0[1-9]|1[0-9]|2[0-5])$";
-
-    /// <summary>How many tiles the arena has.</summary>
-    public const int Count = 25;
-
-    /// <summary>Every tile, tile01 to tile25, in order.</summary>
-    public static readonly string[] All = Build();
-
-    /// <summary>Whether <paramref name="name"/> is a tile's name.</summary>
-    public static bool IsName(string name)
+    /// <summary>The names in a comma-separated list, each trimmed, blanks left out.</summary>
+    public static string[] Split(string list)
     {
-        return name != null && Regex.IsMatch(name, Pattern);
+        return (list ?? "").Split(',').Select(t => t.Trim()).Where(t => t.Length > 0).ToArray();
     }
 
-    static string[] Build()
+    /// <summary>Whether <paramref name="name"/> can be a tile's name: not blank, with no comma or space at either end.</summary>
+    public static bool IsName(string name)
     {
-        var names = new string[Count];
-        for (int i = 0; i < Count; i++) names[i] = string.Format("tile{0:00}", i + 1);
-        return names;
+        return !string.IsNullOrEmpty(name) && name.Trim() == name && name.IndexOf(',') < 0;
+    }
+}
+
+/// <summary>The rig's arena as the Go check reads it: the tiles of rig.yml's ledArena.main.tiles and the valves its spoutTiles
+/// names (left, right), each a comma-separated list mapped in the workflow.</summary>
+public class ArenaLayout
+{
+    /// <summary>The layout of <paramref name="tiles"/> and <paramref name="spoutValves"/>, each comma separated; either empty is refused.</summary>
+    public ArenaLayout(string tiles, string spoutValves)
+    {
+        Tiles = TileNames.Split(tiles);
+        SpoutValves = TileNames.Split(spoutValves);
+        if (Tiles.Count == 0) throw new InvalidOperationException("The rig's LED arena tiles are unset: map them from rig.yml's ledArena.main.tiles.");
+        if (SpoutValves.Count == 0) throw new InvalidOperationException("The rig's LED arena spout tiles are unset: map them from rig.yml's ledArena.main.spoutTiles.");
+    }
+
+    /// <summary>Gets the rig's tiles, in rig.yml's order.</summary>
+    public IList<string> Tiles { get; private set; }
+
+    /// <summary>Gets the valves spoutTiles names a tile for (left, right).</summary>
+    public IList<string> SpoutValves { get; private set; }
+
+    /// <summary>Why <paramref name="tile"/> at <paramref name="path"/> cannot be lit on this rig, or null.</summary>
+    public string TileProblem(string path, string tile)
+    {
+        return Tiles.Contains(tile) ? null : string.Format("{0} {1} is not a tile of rig.yml's ledArena.main.tiles ({2})", path, tile, string.Join(", ", Tiles));
+    }
+
+    /// <summary>Why a trial's target <paramref name="target"/> has no spout on this rig, or null.</summary>
+    public string TargetProblem(string target)
+    {
+        return SpoutValves.Contains(target) ? null : string.Format("target {0} has no entry in rig.yml's ledArena.main.spoutTiles ({1})", target, string.Join(", ", SpoutValves));
     }
 }
 
@@ -38,7 +62,7 @@ public class TileLight
     public TileLight(string tile, int red, int green, int blue)
     {
         if (tile == null) throw new ArgumentNullException("tile");
-        if (tile.Length > 0 && !TileNames.IsName(tile)) throw new ArgumentException("TileLight: " + tile + " is not a tile's name (tile01 to tile25).", "tile");
+        if (tile.Length > 0 && !TileNames.IsName(tile)) throw new ArgumentException("TileLight: '" + tile + "' is not a tile's name.", "tile");
         if (red < 0 || red > 255 || green < 0 || green > 255 || blue < 0 || blue > 255) throw new ArgumentException("TileLight: red, green and blue must each be 0 to 255.");
         Tile = tile;
         Red = red;
@@ -46,7 +70,7 @@ public class TileLight
         Blue = blue;
     }
 
-    /// <summary>Gets the tile lit, tile01 to tile25; empty with every tile off.</summary>
+    /// <summary>Gets the tile lit, by its rig.yml name; empty with every tile off.</summary>
     public string Tile { get; private set; }
 
     /// <summary>Gets the red, 0 to 255.</summary>

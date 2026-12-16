@@ -161,21 +161,25 @@ public class TileMapperTests
     }
 
     [TestMethod]
-    public void TheMapperRefusesUnsetSettingsAndMapsAll25ByDefault()
+    public void TheMapperRefusesUnsetSettingsAndMapsTheRigsTiles()
     {
         var none = Observable.Empty<Timestamped<VideoDataFrame>>();
-        var e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { SettleFrames = 2 }.Process(none).ToList().Wait());
+        var e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", SettleFrames = 2 }.Process(none).ToList().Wait());
         StringAssert.Contains(e.Message, "Threshold is unset");
-        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Threshold = 100 }.Process(none).ToList().Wait());
+        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", Threshold = 100 }.Process(none).ToList().Wait());
         StringAssert.Contains(e.Message, "SettleFrames is unset");
-        Assert.AreEqual(0, new TileMapper { Threshold = 100, SettleFrames = 2 }.Process(none).ToList().Wait().Count);
+        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = " , ", Threshold = 100, SettleFrames = 2 }.Process(none).ToList().Wait());
+        StringAssert.Contains(e.Message, "Tiles is unset: map it from rig.yml's ledArena tiles");
+        Assert.AreEqual(0, new TileMapper { Tiles = "tile01", Threshold = 100, SettleFrames = 2 }.Process(none).ToList().Wait().Count);
+        // Whatever rig.yml names its tiles, in its order: 30 of them here, none of the old tile01 to tile25 pattern.
+        var names = Enumerable.Range(0, 30).Select(i => "floor-" + (char)('a' + i % 26) + i).ToArray();
         var commands = new List<string>();
-        var pixels = TileNames.All.Select((t, i) => new { t, i }).ToDictionary(x => x.t, x => new[] { x.i, 0, 1, 1 });
-        var all = Run(new TileMapper { Threshold = 100, SettleFrames = 1 }.Create(), pixels, commands).Last().Map.Tiles.Count;
-        Assert.IsTrue(commands.Contains("tile25 (255, 255, 255)") && commands.Contains("tile01 (255, 255, 255)"));
+        var pixels = names.Select((t, i) => new { t, i }).ToDictionary(x => x.t, x => new[] { x.i, 0, 1, 1 });
+        var map = Run(new TileMapper { Tiles = string.Join(", ", names), Threshold = 100, SettleFrames = 1 }.Create(), pixels, commands).Last().Map;
+        CollectionAssert.AreEqual(names, map.Tiles.ToArray());
+        Assert.IsTrue(commands.Contains(names[29] + " (255, 255, 255)") && commands.Contains(names[0] + " (255, 255, 255)"));
         Assert.ThrowsException<ArgumentException>(() => new TileMapping(new[] { "tile01", "tile01" }, 100, 1));
-        Assert.ThrowsException<ArgumentException>(() => new TileMapping(new[] { "tile26" }, 100, 1));
-        Assert.AreEqual(25, all);
+        Assert.ThrowsException<ArgumentException>(() => new TileMapping(new[] { "tile01", "" }, 100, 1));
     }
 }
 
@@ -221,7 +225,7 @@ public class StartZoneTests
     {
         var positions = new Subject<PositionSample>();
         var map = new BehaviorSubject<TileMap>(Map());
-        var rules = new TrialRules(Fixture.Text(@"tile: \[tile17\]", "tile: [tile02]"));
+        var rules = Fixture.Rules(Fixture.Text(@"tile: \[tile17\]", "tile: [tile02]"));
         rules.Draw(null);
         var rows = new List<Timestamped<PositionRow>>();
         var gate = new List<bool>();

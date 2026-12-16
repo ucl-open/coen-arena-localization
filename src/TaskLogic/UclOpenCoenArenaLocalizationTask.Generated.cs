@@ -1084,12 +1084,13 @@ namespace UclOpenCoenArenaLocalizationTask
         }
     
         /// <summary>
-        /// The tile the mouse must be in for the trial to start
+        /// The tile the mouse must be in for the trial to start, by its name in rig.yml's ledArena.main.tiles (checked at Go)
         /// </summary>
         [System.Xml.Serialization.XmlIgnoreAttribute()]
         [Newtonsoft.Json.JsonPropertyAttribute("tile")]
         [YamlDotNet.Serialization.YamlMemberAttribute(Alias="tile")]
-        [System.ComponentModel.DescriptionAttribute("The tile the mouse must be in for the trial to start")]
+        [System.ComponentModel.DescriptionAttribute("The tile the mouse must be in for the trial to start, by its name in rig.yml\'s le" +
+            "dArena.main.tiles (checked at Go)")]
         public System.Collections.Generic.List<string> Tile
         {
             get
@@ -1934,13 +1935,13 @@ namespace UclOpenCoenArenaLocalizationTask
         }
     
         /// <summary>
-        /// The floor tile lit at the stimulus, tile01 to tile25 as rig.yml's LED arena names them
+        /// The floor tile lit at the stimulus, by its name in rig.yml's ledArena.main.tiles (checked at Go)
         /// </summary>
         [System.Xml.Serialization.XmlIgnoreAttribute()]
         [Newtonsoft.Json.JsonPropertyAttribute("tile")]
         [YamlDotNet.Serialization.YamlMemberAttribute(Alias="tile")]
-        [System.ComponentModel.DescriptionAttribute("The floor tile lit at the stimulus, tile01 to tile25 as rig.yml\'s LED arena names" +
-            " them")]
+        [System.ComponentModel.DescriptionAttribute("The floor tile lit at the stimulus, by its name in rig.yml\'s ledArena.main.tiles " +
+            "(checked at Go)")]
         public System.Collections.Generic.List<string> Tile
         {
             get

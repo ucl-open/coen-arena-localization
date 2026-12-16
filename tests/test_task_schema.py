@@ -105,12 +105,16 @@ def test_target_is_each_condition_s_and_never_the_task_s():
         _with(trialConditions=[{"weight": 1, "set": {"target": "left"}}, {"weight": 1, "set": {"visualStimulus.tile": ["tile03"]}}])
 
 
-@pytest.mark.parametrize("tile", ["tile00", "tile26", "tile1", "Tile01", "floor"])
-def test_tiles_are_tile01_to_tile25(tile):
+def test_the_tiles_are_the_rig_s_not_the_schema_s():
+    # rig.yml's ledArena.main.tiles names the tiles; the workflow refuses one the rig lacks at Go (CheckTaskAtGo), so the
+    # schema holds no list or pattern of them and refuses only a blank name.
+    _with(visualStimulus={"tile": ["centre"]}, startZone={"tile": ["tile26"]})
+    tile = json.loads(SCHEMA.read_text(encoding="utf-8"))["$defs"]["StartZone"]["properties"]["tile"]["items"]
+    assert "pattern" not in tile and "enum" not in tile
     with pytest.raises(ValidationError):
-        _with(visualStimulus={"tile": [tile]})
+        _with(visualStimulus={"tile": [""]})
     with pytest.raises(ValidationError):
-        _with(startZone={"tile": [tile]})
+        _with(startZone={"tile": [""]})
 
 
 @pytest.mark.parametrize("block, keys", [

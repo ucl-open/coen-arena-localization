@@ -1,4 +1,4 @@
-using Microsoft.VisualStudio.TestTools.UnitTesting;
+﻿using Microsoft.VisualStudio.TestTools.UnitTesting;
 using CoenRigs.Trials;
 using System;
 using System.Collections.Generic;
@@ -31,11 +31,19 @@ static class Fixture
         return text;
     }
 
-    public static string Refusal(string text)
+    /// <summary>A rig's arena as rig.yml's ledArena.main has it: tiles tile01 to tile25 and a spout tile for left and right.</summary>
+    public static readonly ArenaLayout Arena = new ArenaLayout(string.Join(",", Enumerable.Range(1, 25).Select(i => string.Format("tile{0:00}", i))), "left, right");
+
+    public static TrialRules Rules(string text)
+    {
+        return new TrialRules(text, Arena);
+    }
+
+    public static string Refusal(string text, ArenaLayout arena = null)
     {
         try
         {
-            new TrialRules(text);
+            new TrialRules(text, arena ?? Arena);
         }
         catch (InvalidOperationException e)
         {
@@ -61,7 +69,7 @@ public class TrialRulesTests
     [TestMethod]
     public void TheTaskFileChecksAtGo()
     {
-        var rules = new TrialRules(Fixture.Text());
+        var rules = Fixture.Rules(Fixture.Text());
         Assert.AreEqual(1, rules.Seed);
         Assert.AreEqual("S00A-k7f2", rules.CurriculumStage);
         Assert.IsTrue(double.IsNaN(rules.MaxPenaltyLevelDbfs), "every penalty sound is mute");
@@ -79,7 +87,7 @@ public class TrialRulesTests
         {
             new[] { @"levelDbfs: \[mute\]      # no speakers.*", "levelDbfs: [-30]", "reward.tone.levelDbfs must be mute" },
             new[] { @"brightness: \[0\]      # no projector.*", "brightness: [0.5]", "penalty.incorrect.flash.brightness must be 0" },
-            new[] { @"tile: \[tile17\]", "tile: [tile26]", "tile26 is not a tile" },
+            new[] { @"tile: \[tile17\]", "tile: [tile26]", "startZone.tile tile26 is not a tile of rig.yml's ledArena.main.tiles (tile01, tile02, " },
             new[] { @"responseWindowSeconds: \[5.0\]", "responseWindowSeconds: [null]", "responseWindowSeconds must be given" },
             new[] { @"(?m)^  startZone:", "  target: left\n  startZone:", "target is each trial condition's" },
             new[] { @"set: \{ target: right, ", "set: { ", "needs a target in its set" },
@@ -94,10 +102,34 @@ public class TrialRulesTests
     }
 
     [TestMethod]
+    public void TheTilesAndTargetsAreTheRigs()
+    {
+        // rig.yml's tiles, whatever their names: a task file naming them runs, and every tile it lights or starts in is checked
+        // against them, a condition's too, naming the tile and listing the rig's.
+        var named = new ArenaLayout("centre, north, south", "left,right");
+        var text = Fixture.Text(@"tile: \[tile17\]", "tile: [centre]", @"visualStimulus.tile: \[tile02\]", "visualStimulus.tile: [north]",
+            @"visualStimulus.tile: \[tile10\]", "visualStimulus.tile: [south]", @"tile: \[tile02, tile10\]", "tile: [north, south]");
+        var trial = new TrialRules(text, named).Draw(null);
+        Assert.AreEqual(trial.target == TargetWords.Left ? "north" : "south", trial.stimulusTile);
+        Assert.AreEqual("centre", trial.startZoneTile);
+        var refusal = Fixture.Refusal(Fixture.Text(), named);
+        StringAssert.Contains(refusal, "visualStimulus.tile tile02 is not a tile of rig.yml's ledArena.main.tiles (centre, north, south)");
+        StringAssert.Contains(refusal, "startZone.tile tile17 is not a tile of rig.yml's ledArena.main.tiles (centre, north, south)");
+        StringAssert.Contains(Fixture.Refusal(Fixture.Text(@"visualStimulus.tile: \[tile10\]", "visualStimulus.tile: [tile99]")), "visualStimulus.tile tile99 is not a tile");
+        // A target the rig's spoutTiles has no tile for.
+        StringAssert.Contains(Fixture.Refusal(Fixture.Text(), new ArenaLayout(Fixture.Arena.Tiles.Aggregate((a, b) => a + "," + b), "left")),
+            "target right has no entry in rig.yml's ledArena.main.spoutTiles (left)");
+        // Unset in the workflow: refused, naming the rig.yml key to map.
+        StringAssert.Contains(Assert.ThrowsException<InvalidOperationException>(() => new ArenaLayout("", "left")).Message, "ledArena.main.tiles");
+        StringAssert.Contains(Assert.ThrowsException<InvalidOperationException>(() => new ArenaLayout("tile01", " ")).Message, "ledArena.main.spoutTiles");
+        StringAssert.Contains(Assert.ThrowsException<InvalidOperationException>(() => System.Reactive.Linq.Observable.Wait(new CheckTaskAtGo { SpoutValves = "left" }.Process(System.Reactive.Linq.Observable.Return(Fixture.Text())))).Message, "tiles are unset");
+    }
+
+    [TestMethod]
     public void EachTrialDrawsItsConditionsTileAndTheSameSeedTheSameTrials()
     {
-        var rules = new TrialRules(Fixture.Text());
-        var again = new TrialRules(Fixture.Text());
+        var rules = Fixture.Rules(Fixture.Text());
+        var again = Fixture.Rules(Fixture.Text());
         var trials = Enumerable.Range(0, 400).Select(_ => rules.Draw(null)).ToList();
         var copies = Enumerable.Range(0, 400).Select(_ => again.Draw(null)).ToList();
         CollectionAssert.AreEqual(trials.Select(t => t.target + t.itiSeconds).ToList(), copies.Select(t => t.target + t.itiSeconds).ToList());
@@ -124,7 +156,7 @@ public class TrialRulesTests
         Assert.AreEqual(128, TrialDraw.Scaled(255, 0.5));
         Assert.AreEqual(0, TrialDraw.Scaled(200, 0));
         Assert.AreEqual(255, TrialDraw.Scaled(255, 1));
-        var rules = new TrialRules(Fixture.Text(@"brightness: \[1.0\]", "brightness: [0.5]", @"green: \[255\]", "green: [100]"));
+        var rules = Fixture.Rules(Fixture.Text(@"brightness: \[1.0\]", "brightness: [0.5]", @"green: \[255\]", "green: [100]"));
         var t = rules.Draw(null);
         Assert.AreEqual(128, t.stimulusRed);
         Assert.AreEqual(50, t.stimulusGreen);
@@ -135,7 +167,7 @@ public class TrialRulesTests
     [TestMethod]
     public void TheTimingIsTheTaskFiles()
     {
-        var rules = new TrialRules(Fixture.Text(@"lickQuietSeconds: \[0\]", "lickQuietSeconds: [0.5]", @"stimulusToResponseWindowSeconds: \[0\]", "stimulusToResponseWindowSeconds: [0.25]"));
+        var rules = Fixture.Rules(Fixture.Text(@"lickQuietSeconds: \[0\]", "lickQuietSeconds: [0.5]", @"stimulusToResponseWindowSeconds: \[0\]", "stimulusToResponseWindowSeconds: [0.25]"));
         var t = rules.Draw(null);
         var timing = rules.Timing(t);
         Assert.AreEqual(t.itiSeconds, timing.ItiSeconds);
@@ -152,7 +184,7 @@ public class TrialRulesTests
     [TestMethod]
     public void EachOutcomeRewardsOrPenalisesAtTheTargetsValve()
     {
-        var rules = new TrialRules(Fixture.Text(@"(?ms)^    noResponse:.*?(?=^  startZone:)", "    noResponse:\n      timeoutSeconds: [4.0]\n      sound:\n        levelDbfs: [mute]\n      flash:\n        brightness: [0]\n        rateHz: [10]\n"));
+        var rules = Fixture.Rules(Fixture.Text(@"(?ms)^    noResponse:.*?(?=^  startZone:)", "    noResponse:\n      timeoutSeconds: [4.0]\n      sound:\n        levelDbfs: [mute]\n      flash:\n        brightness: [0]\n        rateHz: [10]\n"));
         var t = rules.Draw(null);
         var updates = new List<TileLight>();
         Assert.IsNull(rules.Lick(t, 0, Fixture.Times(3.1, 3.2), updates), "a lick before the window does not count");
@@ -187,7 +219,7 @@ public class TrialRulesTests
     [TestMethod]
     public void ATrialIsRepeatedAfterTheOutcomeRepeatOnNamesAtMostMaxRepeatsTimes()
     {
-        var rules = new TrialRules(Fixture.Text(@"maxRepeats: 0 ", "maxRepeats: 2 ", @"repeatOn: never ", "repeatOn: notCorrect "));
+        var rules = Fixture.Rules(Fixture.Text(@"maxRepeats: 0 ", "maxRepeats: 2 ", @"repeatOn: never ", "repeatOn: notCorrect "));
         var first = rules.Draw(null);
         TrialOutcome previous = rules.ResponseEnd(first, Fixture.Times(8, 3));
         var repeat = rules.Draw(previous);
@@ -205,7 +237,7 @@ public class TrialRulesTests
     [TestMethod]
     public void AWholeTrialRunsThroughTheLoopHeldByTheStartGate()
     {
-        var rules = new TrialRules(Fixture.Text());
+        var rules = Fixture.Rules(Fixture.Text());
         var clock = new Subject<double>();
         var left = new Subject<bool>();
         var right = new Subject<bool>();
@@ -235,8 +267,9 @@ public class TrialRulesTests
         Assert.IsTrue(start.Seconds >= 5.0 && start.Seconds <= 5.002, "starts once the gate opens: " + start.Seconds);
         var light = events.Single(e => e.Kind == TrialEventKind.Update).Update;
         Assert.AreEqual(iti.Trial.stimulusTile, light.Tile);
-        Assert.AreEqual(1, lights.Count);
-        Assert.AreSame(light, lights[0]);
+        Assert.AreEqual(2, lights.Count);
+        Assert.IsTrue(lights[0].IsOff, "every tile off at the first event");
+        Assert.AreSame(light, lights[1]);
 
         (iti.Trial.target == TargetWords.Left ? left : right).OnNext(true);
         tick(5.011, 5.02);
@@ -252,9 +285,34 @@ public class TrialRulesTests
         Assert.AreEqual(64.25, row.mouseYPixels);
         Assert.AreEqual(row.outcomeTime, row.stimulusOffTime, "off at the response (responseToStimulusOffSeconds 0)");
         Assert.IsTrue(events.Any(e => e.Kind == TrialEventKind.StimulusOff));
-        Assert.AreEqual(2, lights.Count);
-        Assert.IsTrue(lights[1].IsOff, "every tile off at StimulusOff");
+        Assert.AreEqual(3, lights.Count);
+        Assert.IsTrue(lights[2].IsOff, "every tile off at StimulusOff");
         Assert.AreEqual(2, events.Count(e => e.Kind == TrialEventKind.Iti), "the next trial's interval began at the outcome");
+    }
+
+    [TestMethod]
+    public void AStopRequestEndsTheTrialsWithEveryTileOff()
+    {
+        var rules = Fixture.Rules(Fixture.Text());
+        var clock = new Subject<double>();
+        var gate = new BehaviorSubject<bool>(true);
+        var stop = false;
+        var events = new List<TrialEvent<Trial, TileLight, TrialOutcome>>();
+        var lights = new List<TileLight>();
+        var completed = false;
+        var run = new RunTrials().Process(new BehaviorSubject<TrialRules>(rules), clock, new Subject<bool>(), new Subject<bool>(),
+            gate, new Subject<PositionSample>(), () => stop);
+        var published = System.Reactive.Linq.Observable.Publish(run);
+        published.Subscribe(events.Add, e => { throw e; }, () => completed = true);
+        new ArenaLights().Process(published).Subscribe(lights.Add);
+        published.Connect();
+
+        for (var ms = 0; ms <= 4000; ms++) clock.OnNext(ms / 1000.0);
+        Assert.IsTrue(events.Any(e => e.Kind == TrialEventKind.Start), "a trial is running");
+        stop = true;
+        for (var ms = 4001; ms <= 6000 && !completed; ms++) clock.OnNext(ms / 1000.0);
+        Assert.IsTrue(events.Any(e => e.Kind == TrialEventKind.Stopping), "the stop request reaches the loop");
+        Assert.IsTrue(lights.Last().IsOff, "every tile off at the stop");
     }
 }
 

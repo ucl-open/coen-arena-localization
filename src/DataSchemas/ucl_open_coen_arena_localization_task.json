@@ -339,9 +339,9 @@
           "default": [
             "tile17"
           ],
-          "description": "The tile the mouse must be in for the trial to start",
+          "description": "The tile the mouse must be in for the trial to start, by its name in rig.yml's ledArena.main.tiles (checked at Go)",
           "items": {
-            "pattern": "^tile(0[1-9]|1[0-9]|2[0-5])$",
+            "minLength": 1,
             "type": "string"
           },
           "minItems": 1,
@@ -730,9 +730,9 @@
             "tile02",
             "tile10"
           ],
-          "description": "The floor tile lit at the stimulus, tile01 to tile25 as rig.yml's LED arena names them",
+          "description": "The floor tile lit at the stimulus, by its name in rig.yml's ledArena.main.tiles (checked at Go)",
           "items": {
-            "pattern": "^tile(0[1-9]|1[0-9]|2[0-5])$",
+            "minLength": 1,
             "type": "string"
           },
           "minItems": 1,

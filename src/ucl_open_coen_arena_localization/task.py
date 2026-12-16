@@ -25,8 +25,9 @@ from pydantic import ConfigDict, Field, ValidationInfo, model_validator
 
 from ucl_open_coen_arena_localization import __semver__
 
-# The arena's 25 LED tiles, tile01 to tile25, as rig.yml's LED arena names them (TileName.Pattern in the C#).
-TileName = Annotated[String, Field(pattern=r"^tile(0[1-9]|1[0-9]|2[0-5])$")]
+# A floor tile by its name in rig.yml's ledArena.main.tiles: the rig's, not the task's, so the schema holds no list of them
+# and the workflow refuses a tile the rig lacks at Go (CheckTaskAtGo).
+TileName = Annotated[String, Field(min_length=1)]
 
 
 class TrialStructure(Iti, ResponseWindow, LickQuietWait):
@@ -47,7 +48,7 @@ class VisualStimulus(TaskBlock):
     arena shows red, green and blue, each scaled by brightness and rounded (the trial log's stimulusRed, stimulusGreen and
     stimulusBlue)."""
 
-    tile: Many[TileName] = Field(default=["tile02", "tile10"], description="The floor tile lit at the stimulus, tile01 to tile25 as rig.yml's LED arena names them")
+    tile: Many[TileName] = Field(default=["tile02", "tile10"], description="The floor tile lit at the stimulus, by its name in rig.yml's ledArena.main.tiles (checked at Go)")
     red: Many[Annotated[int, Field(ge=0, le=255)]] = Field(default=[255], description="Red of the tile's colour, 0 to 255, before brightness")
     green: Many[Annotated[int, Field(ge=0, le=255)]] = Field(default=[255], description="Green of the tile's colour, 0 to 255, before brightness")
     blue: Many[Annotated[int, Field(ge=0, le=255)]] = Field(default=[255], description="Blue of the tile's colour, 0 to 255, before brightness")
@@ -71,7 +72,7 @@ class StartZone(TaskBlock):
     tile for dwellSeconds of Harp time without a break (StartZone in src/TaskLogic, the trial loop's start gate). Each a
     list one entry of which each trial draws."""
 
-    tile: Many[TileName] = Field(default=["tile17"], description="The tile the mouse must be in for the trial to start")
+    tile: Many[TileName] = Field(default=["tile17"], description="The tile the mouse must be in for the trial to start, by its name in rig.yml's ledArena.main.tiles (checked at Go)")
     dwell_seconds: Many[Annotated[Double, Field(ge=0, le=10)]] = Field(
         default=[0.2], description="How long the mouse must stay inside tile, found in every frame, before the trial starts, in seconds; 0 starts it on the first frame inside; at most 10 s"
     )

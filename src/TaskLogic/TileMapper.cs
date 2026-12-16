@@ -146,7 +146,7 @@ public class TileMapping
     {
         if (tiles == null || tiles.Count == 0) throw new ArgumentException("TileMapping: no tiles to map.");
         if (tiles.Count > 255) throw new ArgumentException("TileMapping: at most 255 tiles.");
-        foreach (var t in tiles) if (!TileNames.IsName(t)) throw new ArgumentException("TileMapping: " + t + " is not a tile (tile01 to tile25).");
+        foreach (var t in tiles) if (!TileNames.IsName(t)) throw new ArgumentException("TileMapping: '" + t + "' is not a tile's name.");
         if (tiles.Distinct().Count() != tiles.Count) throw new ArgumentException("TileMapping: a tile is named twice.");
         if (threshold < 0 || threshold > 255) throw new ArgumentException("TileMapping: Threshold " + threshold + " is not 0 to 255.");
         if (settleFrames < 1) throw new ArgumentException("TileMapping: SettleFrames " + settleFrames + " must be 1 or more.");
@@ -217,7 +217,7 @@ public class TileMapping
 }
 
 [Combinator]
-[Description("Maps where each floor tile is in the overhead camera's image (TileMapping): every tile off, then each tile lit white in turn, its pixels above Threshold taken after SettleFrames frames, then off. Each output is a step: Light (send it to the LED arena; null for none) and, last, Map (to StartZone, and Map.Json() as Settings_TileMap); the sequence ends after the map. Threshold and SettleFrames are rig.yml's ledArena tileMapping; unset, it refuses to run.")]
+[Description("Maps where each floor tile is in the overhead camera's image (TileMapping): every tile off, then each tile lit white in turn, its pixels above Threshold taken after SettleFrames frames, then off. Each output is a step: Light (send it to the LED arena; null for none) and, last, Map (to StartZone, and Map.Json() as Settings_TileMap); the sequence ends after the map. Tiles is rig.yml's ledArena tiles, Threshold and SettleFrames its tileMapping; unset, it refuses to run.")]
 [WorkflowElementCategory(ElementCategory.Transform)]
 public class TileMapper
 {
@@ -226,7 +226,7 @@ public class TileMapper
         Threshold = -1;
     }
 
-    [Description("The tiles to map, separated by commas; blank for all 25 (tile01 to tile25).")]
+    [Description("The tiles to map, separated by commas, in order (rig.yml's ledArena tiles, mapped from the arena's entry); blank, unset, is refused.")]
     public string Tiles { get; set; }
 
     [Description("A lit tile's pixel is above this grey level, 0 to 255 (rig.yml ledArena tileMapping.threshold); -1, unset, is refused.")]
@@ -239,7 +239,8 @@ public class TileMapper
     {
         if (Threshold < 0) throw new InvalidOperationException("TileMapper: Threshold is unset: map it from rig.yml's ledArena tileMapping.threshold.");
         if (SettleFrames <= 0) throw new InvalidOperationException("TileMapper: SettleFrames is unset: map it from rig.yml's ledArena tileMapping.settleFrames.");
-        var names = string.IsNullOrWhiteSpace(Tiles) ? TileNames.All : Tiles.Split(',').Select(t => t.Trim()).Where(t => t.Length > 0).ToArray();
+        var names = TileNames.Split(Tiles);
+        if (names.Length == 0) throw new InvalidOperationException("TileMapper: Tiles is unset: map it from rig.yml's ledArena tiles.");
         return new TileMapping(names, Threshold, SettleFrames);
     }
 

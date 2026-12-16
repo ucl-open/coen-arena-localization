@@ -13,7 +13,7 @@ public class StartZoneSpec
         DwellSeconds = dwellSeconds;
     }
 
-    /// <summary>Gets the tile, tile01 to tile25.</summary>
+    /// <summary>Gets the tile, by its rig.yml name.</summary>
     public string Tile { get; private set; }
 
     /// <summary>Gets how long the mouse must stay in it, found in every frame, in seconds of Harp time.</summary>
