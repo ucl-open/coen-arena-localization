@@ -1,3 +1,0 @@
-ZoneName,ZoneType,Pattern
-TestZoneA,TriggerZone,"0,0,0,1,1,1,0,0,0,0,0,0,0,0,0,0"
-TestZoneB,RewardZone,"0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0"

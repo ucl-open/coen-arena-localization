@@ -1,6 +1,6 @@
-_commit: c8f054f
-_src_path: https://github.com/ucl-open/rig-template.git
+_commit: v2.1.1
+_src_path: gh:Coen-Lab/lib-coen-rigs
 author_email: h.turker@ucl.ac.uk
 author_name: Hamid Turker
 prefix: ucl-open
-project_name: coen-av-arena
+project_name: coen-arena-localization

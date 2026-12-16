@@ -1,12 +1,12 @@
 import os
 
-from ucl_open_coen_av_arena.task import (
-    UclOpenCoenAvArenaTaskLogic,
-    UclOpenCoenAvArenaTaskParameters,
+from ucl_open_coen_arena_localization.task import (
+    UclOpenCoenArenaLocalizationTaskLogic,
+    UclOpenCoenArenaLocalizationTaskParameters,
 )
 
-task_logic = UclOpenCoenAvArenaTaskLogic(
-    task_parameters=UclOpenCoenAvArenaTaskParameters(),
+task_logic = UclOpenCoenArenaLocalizationTaskLogic(
+    task_parameters=UclOpenCoenArenaLocalizationTaskParameters(),
 )
 
 def main(path_seed: str = "./local/{schema}.json"):

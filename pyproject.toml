@@ -3,36 +3,36 @@ requires = ["uv_build>=0.8.22"]
 build-backend = "uv_build"
 
 [project]
-name = "ucl-open-coen-av-arena"
-description = "A library that defines a ucl-open data schema for the coen-av-arena experiment."
+name = "ucl-open-coen-arena-localization"
+description = "A library that defines a coen-rigs data schema for the coen-arena-localization experiment."
 authors = [ {name = "Hamid Turker", email = "h.turker@ucl.ac.uk"}]
 license = "MIT"
-requires-python = ">=3.11, <3.12"
+requires-python = ">=3.13, <3.14"
 classifiers = [
-    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.13",
     "Operating System :: Microsoft :: Windows",
 ]
 version = "0.0.0-rc1"
 readme = {file = "README.md", content-type = "text/markdown"}
 
 dependencies = [
-  "swc-aeon>=0.1.0",
-  "ucl-open-rigs",
-  "pydantic-settings",
-  "aind_behavior_services>=0.12, <0.13"
+  "swc-aeon>=0.2.0",
+  "coen-rigs",
+  "pydantic-settings"
 ]
 
 # [project.urls]
-# Documentation = "https://ucl-open.github.io/Ucl.Open.CoenAvArena/"
-# Repository = "https://github.com/UclOpen/Ucl.Open.CoenAvArena/"
-# Issues = "https://github.com/UclOpen/Ucl.Open.CoenAvArena/issues"
-# Changelog = "https://github.com/UclOpen/Ucl.Open.CoenAvArena/releases"
+# Documentation = "https://coen-lab.github.io/Ucl.Open.CoenArenaLocalization/"
+# Repository = "https://github.com/CoenRigs/Ucl.Open.CoenArenaLocalization/"
+# Issues = "https://github.com/CoenRigs/Ucl.Open.CoenArenaLocalization/issues"
+# Changelog = "https://github.com/CoenRigs/Ucl.Open.CoenArenaLocalization/releases"
 [project.scripts]
-coen-av-arena = "ucl_open_coen_av_arena.cli:main"
+coen-arena-localization = "ucl_open_coen_arena_localization.cli:main"
+regenerate-schemas = "ucl_open_coen_arena_localization.regenerate:main"
 
 [tool.ruff]
 line-length = 120
-target-version = 'py311'
+target-version = 'py313'
 
 [tool.ruff.lint]
 extend-select = ['Q', 'RUF100', 'C90', 'I']
@@ -48,5 +48,5 @@ ignore-words-list = 'nd'
 required-version = '>=0.8.4'
 
 [tool.uv.sources]
-ucl-open-rigs = {git = "https://github.com/ucl-open/ucl_open_rigs/", branch = "main"}
+coen-rigs = { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v2.1.1/coen_rigs-2.1.1-py3-none-any.whl" }
 swc-aeon = { git = "https://github.com/SainsburyWellcomeCentre/aeon_api.git", branch = "main" }
