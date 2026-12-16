@@ -20,7 +20,41 @@ The trial is lib-coen-rigs' `TrialLoop` on the Harp clock, running this task's r
 |---|---|
 | `WorkflowData_Trials` | One row per trial, the columns of `schemas\trial-columns.yml` (the lab's shared block, then `target`, `choice`, `choiceTime`, `repeatCount`, the tile and its colour, the start zone, the mouse at the stimulus) |
 | `WorkflowData_Position` | One row per overhead camera frame, the columns of `schemas\position-columns.yml` |
-| `Settings\Settings_Task_<time>.json`, `Settings_Combinations_<time>.json`, `Settings_TileMap_<time>.json` | The task as read at Go, every combination built at Go, and the tile map |
+| `Settings\Settings_Task_<time>.json`, `Settings_Combinations_<time>.json`, `Settings_TileMap_<time>.json` | The task as read at Go, every combination built at Go, and the tile map (each tile's pixel count, centroid and bounding box) |
+| `LedArena-Main\`, `Camera-Overhead\` and each Harp device's folder | Each device's own log: the arena's frames and lines, the overhead video |
+
+## The workflow
+
+`src\main.bonsai`, in data-flow order: the launch properties (`SubjectId`, `SessionId`, `ConfigRoot`, `TaskPath`, `LaunchId`), `ReadLabRig`, `Initialization` (the controller, `LaunchSettings`, `EndAfterStop`), `ExperimentLogs`, `Hardware` (`ArenaHardware`, `LabClockReady`), `Rewards` and the two valves, `TaskLogic`, `ExperimentRecords` and `LiveView`. The experiment declares no parameter or command of its own: the task's settings are the task file's, and the valve pieces declare `RewardValve-Left.Reward` and `RewardValve-Right.Reward`. The tiles are mapped before Ready: once the LED arena has announced itself, `TileMapper` lights each of rig.yml's `ledArena.main.tiles` in turn, and the finished map is announced as the Ready stage `TilesMapped` (ArenaHardware's `WorkflowStages`, with `LabClockChecked`). At Go, `CheckTaskAtGo` refuses a tile that is not one of rig.yml's, or a target with no `spoutTiles` entry, naming it and listing the rig's. The metrics are the current trial's `trialNumber`, `trialType`, `rewardOfferedUl`, `target` and `stimulusTile`, and the stage's `curriculumStage`. The arena has no speakers, so an outcome sets off only its reward (TrialOutcomeEffects' reward half, without the penalty sound). `scripts\check-workflow.ps1` runs the lab's workflow check (run `.bonsai\Setup.ps1` first).
+
+## Shared Blocks
+
+The arena's hardware, logging and rewards come from the lab's library (lib-coen-rigs; what each takes and gives: [Building Blocks](https://github.com/Coen-Lab/lib-coen-rigs/blob/main/docs/articles/building-blocks.md)). `tests\test_workflow.py` fails when the workflow uses a block this table does not list.
+
+| Block | Job in this task | File |
+|---|---|---|
+| `ReadLabRig` | Reads this machine's rig.yml into the lab rig model (`RigConfigs`, `RigFile`, `ConfigRoot`), first | `CoenRigs.Rigs:ReadLabRig.bonsai` |
+| `ExperimentControl` | The controller over TCP 5561: the launch's `SubjectId`, `SessionId` and `LaunchId`, Go and stop | `CoenRigs.Control:ExperimentControl.bonsai` |
+| `LaunchSettings` | `SubjectId` and `TaskPath` at Start, `ExperimentIds` at Go | `CoenRigs.Control:LaunchSettings.bonsai` |
+| `EndAfterStop` | Ends headless Bonsai if its teardown is held up 2 s after the stop | CoenRigs.Control |
+| `ExperimentLogs` | The experiment folder at Go (`PathPrefix`), `WorkflowData_Events`, `Settings_Rig`, `Settings_Experiment` and the Recording phase | `CoenRigs.Blocks:ExperimentLogs.bonsai` |
+| `ArenaHardware` | Every arena device as a piece, each logging itself: the timestamp generator (`Timestamp`), the Behavior board, both Lickety Splits (`LickStateLeft`, `LickStateRight`), `Camera-Overhead` and `LedArena-Main`; Ready once each has answered and `TilesMapped` and `LabClockChecked` have come | `CoenRigs.Blocks:ArenaHardware.bonsai` |
+| `LabClockReady` | The lab clock checked at Start, announced as `LabClockChecked` | `CoenRigs.Logging:LabClockReady.bonsai` |
+| `Rewards` | `RewardRequests`, `RewardDelivered` and each reward logged | `CoenRigs.Devices:Rewards.bonsai` |
+| `RewardValve` | Each valve's calibration, manual drop and rewards (`RewardValve-Left`, `RewardValve-Right`) | `CoenRigs.Devices:RewardValve.bonsai` |
+| `AnnounceStage` | Announces the tile map as the Ready stage `TilesMapped` | CoenRigs.Core |
+| `LogDataSchema` | The tile map as `Settings_TileMap` | `CoenRigs.Logging:LogDataSchema.bonsai` |
+| `TaskFileText` | The task file's text at Go (`TaskText`) | `CoenRigs.Core:TaskFileText.bonsai` |
+| `ReportMetric` | `curriculumStage`, `target` and `stimulusTile` | CoenRigs.Control |
+| `ConditionedTaskLogs` | `Settings_Combinations`, `Settings_Task` and `WorkflowData_Trials` | `CoenRigs.Blocks:ConditionedTaskLogs.bonsai` |
+| `LogWorkflowData` | `WorkflowData_Position`, one file for the experiment | `CoenRigs.Logging:LogWorkflowData.bonsai` |
+| `OnNextTick` | The rules given to the trial loop on the next Harp tick once the experiment folder exists | CoenRigs.Core |
+| `PickTrialEvents` | Each trial's Start and Outcome from `TrialEvents` | CoenRigs.Trials |
+| `LogRngSeed` | The rules' seed at trial 1's start | `CoenRigs.Logging:LogRngSeed.bonsai` |
+| `RewardedAsDelivered` | Each outcome's row into `TrialRow` once its valve's `RewardDelivered` came | CoenRigs.Trials |
+| `ReportTrialMetrics` | `trialNumber`, `trialType` and `rewardOfferedUl` | CoenRigs.Control |
+| `ExperimentRecords` | The controller's events, the Harp device records and `manifest.json` with `ExpectedFiles`, the trial columns and `WorkflowData_Position=schemas\position-columns.yml` | `CoenRigs.Blocks:ExperimentRecords.bonsai` |
+| `StreamDevices` | The live view: data on 5556, video on 5558 (`Camera-Overhead`), last | CoenRigs.LiveView |
 
 ## Layout
 
@@ -31,4 +65,6 @@ The trial is lib-coen-rigs' `TrialLoop` on the Harp clock, running this task's r
 | `src\TaskLogic\` | The task's C# (its README lists the files), tested by `tests\Extensions.Tests` |
 | `src\ucl_open_coen_arena_localization\task.py` | The task model; `uv run regenerate-schemas` writes the schema and the generated C# from it |
 | `schemas\` | The trial and position columns |
-| `tests\` | pytest (`uv run pytest -n auto`) and the C# tests (`dotnet test tests\Extensions.Tests`) |
+| `config\main.layout` | The editor's layout, which `.bonsai\Setup.ps1` puts in place |
+| `scripts\check-workflow.ps1` | The lab's workflow check |
+| `tests\` | pytest (`uv run pytest -n auto`), the workflow's checks in `tests\test_workflow.py`, and the C# tests (`dotnet test tests\Extensions.Tests`) |

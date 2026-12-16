@@ -1,9 +1,698 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <WorkflowBuilder Version="2.9.0"
                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                 xmlns:rx="clr-namespace:Bonsai.Reactive;assembly=Bonsai.Core"
+                 xmlns:scr="clr-namespace:Bonsai.Scripting.Expressions;assembly=Bonsai.Scripting.Expressions"
+                 xmlns:harp="clr-namespace:Bonsai.Harp;assembly=Bonsai.Harp"
+                 xmlns:core="clr-namespace:CoenRigs.Core;assembly=CoenRigs.Core"
+                 xmlns:trl="clr-namespace:CoenRigs.Trials;assembly=CoenRigs.Trials"
+                 xmlns:orcl="clr-namespace:CoenRigs.Control;assembly=CoenRigs.Control"
+                 xmlns:lv="clr-namespace:CoenRigs.LiveView;assembly=CoenRigs.LiveView"
+                 xmlns:ext="clr-namespace:;assembly=Extensions"
+                 xmlns:task="clr-namespace:UclOpenCoenArenaLocalizationTask;assembly=Extensions"
                  xmlns="https://bonsai-rx.org/2018/workflow">
   <Workflow>
-    <Nodes />
-    <Edges />
+    <Nodes>
+      <Expression xsi:type="ExternalizedMapping">
+        <Property Name="ConfigRoot" Description="The root under which each machine has its own configuration directory, &lt;ConfigRoot&gt;\&lt;MACHINE-NAME&gt;\rig.yml, read by ReadLabRig, which publishes it to every device piece; the launch's own, which app-rig-control always sets to C:\Coen-Lab-Local\RigConfigs." />
+      </Expression>
+      <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Rigs:ReadLabRig.bonsai">
+        <Description>This machine's rig.yml (ConfigRoot\&lt;RIG&gt;\rig.yml) read once into the lab rig model: RigConfigs, RigFile and ConfigRoot, which every device piece reads. First, before anything that reads them.</Description>
+        <ConfigRoot>C:\Coen-Lab-Local\RigConfigs</ConfigRoot>
+      </Expression>
+      <Expression xsi:type="ExternalizedMapping">
+        <Property Name="SubjectId" Description="The mouse's lab ID; the launch's own, from app-rig-control." />
+        <Property Name="SessionId" Description="The session number; the launch's own, from app-rig-control." />
+        <Property Name="TaskPath" Description="The task file: app-rig-control's copy of the one chosen at launch, read at Go with the form's edits; from the editor, config\task-localization.yml." />
+        <Property Name="LaunchId" Description="The launcher's run id; the launch's own, from app-rig-control." />
+      </Expression>
+      <Expression xsi:type="GroupWorkflow">
+        <Name>Initialization</Name>
+        <Description>The experiment controller (CoenRigs.Control ExperimentControl) over TCP 5561: SubjectId, SessionId and LaunchId are the launch's; the experiment declares no parameter or command of its own (the task's settings are the task file's, which app-rig-control writes at launch and again at Go with the form's edits, named in TaskPath; RewardValve-Left.Reward and RewardValve-Right.Reward are the valve pieces' manual drops). The workflow starts into ready mode (devices connected, tiles mapped, live view on, nothing recorded) and reports Ready from ArenaHardware's ReadyGate and Recording from ExperimentLogs. LaunchSettings publishes SubjectId and TaskPath at Start and ExperimentIds at Go. EndAfterStop ends headless Bonsai if its teardown is held up after the stop.</Description>
+        <Workflow>
+          <Nodes>
+            <Expression xsi:type="ExternalizedMapping">
+              <Property Name="SubjectId" />
+            </Expression>
+            <Expression xsi:type="ExternalizedMapping">
+              <Property Name="SessionId" />
+              <Property Name="LaunchId" />
+            </Expression>
+            <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Control:ExperimentControl.bonsai">
+              <SubjectId />
+              <SessionId />
+              <LaunchId />
+              <ControlEndpoint>@tcp://127.0.0.1:5561</ControlEndpoint>
+              <Parameters />
+              <Commands />
+            </Expression>
+            <Expression xsi:type="ExternalizedMapping">
+              <Property Name="TaskPath" />
+            </Expression>
+            <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Control:LaunchSettings.bonsai">
+              <SubjectId />
+              <TaskPath>..\config\task-localization.yml</TaskPath>
+            </Expression>
+            <Expression xsi:type="Combinator">
+              <Description>Ends headless Bonsai when it is still running 2 s after the controller's stop (a device's teardown held up), exit code 1 after any other end. Nothing in the editor.</Description>
+              <Combinator xsi:type="orcl:EndAfterStop">
+                <orcl:GraceSeconds>2</orcl:GraceSeconds>
+              </Combinator>
+            </Expression>
+          </Nodes>
+          <Edges>
+            <Edge From="0" To="2" Label="Source1" />
+            <Edge From="1" To="2" Label="Source2" />
+            <Edge From="0" To="4" Label="Source1" />
+            <Edge From="3" To="4" Label="Source2" />
+          </Edges>
+        </Workflow>
+      </Expression>
+      <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Blocks:ExperimentLogs.bonsai">
+        <Description>The experiment folder at Go (PathPrefix), WorkflowData_Events, Settings_Rig, Settings_Experiment and the Recording phase. Before Hardware: every device's log waits for PathPrefix, so its definition must read nothing the devices define.</Description>
+      </Expression>
+      <Expression xsi:type="GroupWorkflow">
+        <Name>Hardware</Name>
+        <Description>Every arena device as a piece, named as in the data (lib-coen-rigs ArenaHardware): the Ready gate, the timestamp generator's clock, the Behavior board with its reward lines, both Lickety Splits (LickStateLeft, LickStateRight), the overhead camera (Camera-Overhead, triggered by the board) and the LED arena (LedArena-Main, its commands on LedArena-Main.Commands). Ready once the Harp clock is set, each device has answered and the workflow's own stages have come: TilesMapped (TaskLogic's tile map) and LabClockChecked (LabClockReady, the lab clock checked at Start); a stop naming what never came after 180 s.</Description>
+        <Workflow>
+          <Nodes>
+            <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Blocks:ArenaHardware.bonsai">
+              <WorkflowStages>TilesMapped,LabClockChecked</WorkflowStages>
+            </Expression>
+            <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Logging:LabClockReady.bonsai">
+              <Description>The lab clock checked at Start: a clock that disagrees with the lab's stops the workflow before Ready; it announces LabClockChecked, which ReadyGate waits for (WorkflowStages).</Description>
+            </Expression>
+          </Nodes>
+          <Edges />
+        </Workflow>
+      </Expression>
+      <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Devices:Rewards.bonsai" />
+      <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Devices:RewardValve.bonsai">
+        <Name>RewardValve-Left</Name>
+        <Board>BehaviorBoard-Main</Board>
+        <BoardTriggerCalibratedPulseSubjectName>BehaviorBoard-Main.TriggerCalibratedPulse</BoardTriggerCalibratedPulseSubjectName>
+        <BoardDataSubjectName>BehaviorBoard-Main.Data</BoardDataSubjectName>
+      </Expression>
+      <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Devices:RewardValve.bonsai">
+        <Name>RewardValve-Right</Name>
+        <Board>BehaviorBoard-Main</Board>
+        <BoardTriggerCalibratedPulseSubjectName>BehaviorBoard-Main.TriggerCalibratedPulse</BoardTriggerCalibratedPulseSubjectName>
+        <BoardDataSubjectName>BehaviorBoard-Main.Data</BoardDataSubjectName>
+      </Expression>
+      <Expression xsi:type="GroupWorkflow">
+        <Name>TaskLogic</Name>
+        <Description>The task, every time on the Harp clock. Before Ready: the mouse tracked in every overhead camera frame (Tracking) and the tiles mapped (TileMapping, announced as TilesMapped). At Go: the task file read and checked against the rig's tiles (TaskFile, TaskRules) and logged (Logging); the start zone and the gate from the positions (StartGate, WorkflowData_Position); the trials (Trials: lib-coen-rigs' TrialLoop, RunTrials) into TrialEvents once the experiment folder exists; at trial 1's start the seed (LogRngSeed); each outcome's reward and row (Outcomes); every arena command (ArenaCommands); the current trial as metrics (Status).</Description>
+        <Workflow>
+          <Nodes>
+            <Expression xsi:type="GroupWorkflow">
+              <Name>Declarations</Name>
+              <Description>Subjects the groups share: Trial, each trial at its start; TrialEvents, the trial loop's events (RunTrials); TrialRow, each trial's WorkflowData_Trials row, built at its outcome once its reward was given.</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="rx:BehaviorSubject" TypeArguments="ext:Trial">
+                    <rx:Name>Trial</rx:Name>
+                  </Expression>
+                  <Expression xsi:type="rx:PublishSubject" TypeArguments="trl:TrialEvent(ext:Trial,ext:TileLight,ext:TrialOutcome)">
+                    <rx:Name>TrialEvents</rx:Name>
+                  </Expression>
+                  <Expression xsi:type="rx:PublishSubject" TypeArguments="harp:Timestamped(ext:TrialRow)">
+                    <rx:Name>TrialRow</rx:Name>
+                  </Expression>
+                </Nodes>
+                <Edges />
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="GroupWorkflow">
+              <Name>Arena</Name>
+              <Description>The LED arena's tile names and spoutTiles valves from its rig.yml entry (LedArena-Main), as ArenaLayout, for TileMapper and CheckTaskAtGo.</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>LedArena-Main</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="ext:ArenaNames" />
+                  </Expression>
+                  <Expression xsi:type="rx:AsyncSubject">
+                    <Name>ArenaLayout</Name>
+                  </Expression>
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="1" Label="Source1" />
+                  <Edge From="1" To="2" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="GroupWorkflow">
+              <Name>Tracking</Name>
+              <Description>The mouse in every overhead camera frame (MouseTracker: the largest blob darker, or brighter, than rig.yml's ledArena tracking.threshold, of at least tracking.minAreaPixels) as Positions, from the first frame.</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>Camera-Overhead.Data</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>LedArena-Main</Name>
+                  </Expression>
+                  <Expression xsi:type="PropertyMapping">
+                    <PropertyMappings>
+                      <Property Name="Threshold" Selector="Settings.Tracking.Threshold" />
+                      <Property Name="MouseIsDark" Selector="Settings.Tracking.MouseIsDark" />
+                      <Property Name="MinAreaPixels" Selector="Settings.Tracking.MinAreaPixels" />
+                    </PropertyMappings>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="ext:MouseTracker" />
+                  </Expression>
+                  <Expression xsi:type="rx:PublishSubject">
+                    <Name>Positions</Name>
+                  </Expression>
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="3" Label="Source1" />
+                  <Edge From="1" To="2" Label="Source1" />
+                  <Edge From="2" To="3" Label="Source2" />
+                  <Edge From="3" To="4" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="GroupWorkflow">
+              <Name>TileMapping</Name>
+              <Description>Before Ready, once the LED arena is up (its LedArena-Main stage) and the camera sends frames: every tile off, each tile lit white in turn and its pixels above rig.yml's ledArena tileMapping.threshold taken after tileMapping.settleFrames frames (TileMapper, the tiles rig.yml's ledArena.main.tiles). Each step's light goes to the arena (ArenaCommands); the finished map is published once (TileMap), announced as the Ready stage TilesMapped and written as Settings_TileMap at Go.</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>Camera-Overhead.Data</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>ReadyStages</Name>
+                  </Expression>
+                  <Expression xsi:type="scr:ExpressionCondition">
+                    <scr:Name>ArenaUp</scr:Name>
+                    <scr:Expression>it == "LedArena-Main"</scr:Expression>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="rx:Take">
+                      <rx:Count>1</rx:Count>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="rx:SubscribeWhen" />
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>LedArena-Main</Name>
+                  </Expression>
+                  <Expression xsi:type="PropertyMapping">
+                    <PropertyMappings>
+                      <Property Name="Threshold" Selector="Settings.TileMapping.Threshold" />
+                      <Property Name="SettleFrames" Selector="Settings.TileMapping.SettleFrames" />
+                    </PropertyMappings>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>ArenaLayout</Name>
+                  </Expression>
+                  <Expression xsi:type="PropertyMapping">
+                    <PropertyMappings>
+                      <Property Name="Tiles" Selector="TileList" />
+                    </PropertyMappings>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="ext:TileMapper" />
+                  </Expression>
+                  <Expression xsi:type="rx:PublishSubject">
+                    <Name>TileMapSteps</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TileMapSteps</Name>
+                  </Expression>
+                  <Expression xsi:type="scr:ExpressionCondition">
+                    <scr:Expression>Map != null</scr:Expression>
+                  </Expression>
+                  <Expression xsi:type="MemberSelector">
+                    <Selector>Map</Selector>
+                  </Expression>
+                  <Expression xsi:type="rx:AsyncSubject">
+                    <Name>TileMap</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TileMap</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="core:AnnounceStage">
+                      <core:Stage>TilesMapped</core:Stage>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="MulticastSubject">
+                    <Name>ReadyStages</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TileMap</Name>
+                  </Expression>
+                  <Expression xsi:type="scr:ExpressionTransform">
+                    <scr:Expression>Json()</scr:Expression>
+                  </Expression>
+                  <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Logging:LogDataSchema.bonsai">
+                    <Description>The tile map (each tile's pixel count, centroid and bounding box in the camera's image), once the experiment folder exists: Settings\Settings_TileMap_&lt;time&gt;.json.</Description>
+                    <Name>Settings_TileMap</Name>
+                  </Expression>
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="4" Label="Source1" />
+                  <Edge From="1" To="2" Label="Source1" />
+                  <Edge From="2" To="3" Label="Source1" />
+                  <Edge From="3" To="4" Label="Source2" />
+                  <Edge From="4" To="9" Label="Source1" />
+                  <Edge From="5" To="6" Label="Source1" />
+                  <Edge From="6" To="9" Label="Source2" />
+                  <Edge From="7" To="8" Label="Source1" />
+                  <Edge From="8" To="9" Label="Source3" />
+                  <Edge From="9" To="10" Label="Source1" />
+                  <Edge From="11" To="12" Label="Source1" />
+                  <Edge From="12" To="13" Label="Source1" />
+                  <Edge From="13" To="14" Label="Source1" />
+                  <Edge From="15" To="16" Label="Source1" />
+                  <Edge From="16" To="17" Label="Source1" />
+                  <Edge From="18" To="19" Label="Source1" />
+                  <Edge From="19" To="20" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="GroupWorkflow">
+              <Name>TaskFile</Name>
+              <Description>Reads the task file (TaskPath) at Go, with the form's edits, into TaskText (CoenRigs.Core TaskFileText) and TaskConfig (ReadTask), which Logging writes as Settings_Task.</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Core:TaskFileText.bonsai" />
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="ext:ReadTask" />
+                  </Expression>
+                  <Expression xsi:type="rx:AsyncSubject">
+                    <Name>TaskConfig</Name>
+                  </Expression>
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="1" Label="Source1" />
+                  <Edge From="1" To="2" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="GroupWorkflow">
+              <Name>TaskRules</Name>
+              <Description>At Go, CheckTaskAtGo checks the task file's text once and builds the trials' rules (TrialRules): the curriculum, each trial condition, the lab's timing and reward rules, no sound and no flash (the arena has neither), and every tile and target the rig's (ArenaLayout: rig.yml's ledArena.main.tiles and spoutTiles), naming each problem before the first trial. The stage as CurriculumStage, reported as the metric curriculumStage.</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TaskText</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>ArenaLayout</Name>
+                  </Expression>
+                  <Expression xsi:type="PropertyMapping">
+                    <PropertyMappings>
+                      <Property Name="Tiles" Selector="TileList" />
+                      <Property Name="SpoutValves" Selector="SpoutValveList" />
+                    </PropertyMappings>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="ext:CheckTaskAtGo" />
+                  </Expression>
+                  <Expression xsi:type="rx:AsyncSubject">
+                    <Name>TrialRules</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TrialRules</Name>
+                  </Expression>
+                  <Expression xsi:type="MemberSelector">
+                    <Selector>CurriculumStage</Selector>
+                  </Expression>
+                  <Expression xsi:type="rx:AsyncSubject">
+                    <Name>CurriculumStage</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="orcl:ReportMetric">
+                      <orcl:Name>curriculumStage</orcl:Name>
+                    </Combinator>
+                  </Expression>
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="3" Label="Source1" />
+                  <Edge From="1" To="2" Label="Source1" />
+                  <Edge From="2" To="3" Label="Source2" />
+                  <Edge From="3" To="4" Label="Source1" />
+                  <Edge From="5" To="6" Label="Source1" />
+                  <Edge From="6" To="7" Label="Source1" />
+                  <Edge From="7" To="8" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="GroupWorkflow">
+              <Name>Logging</Name>
+              <Description>ConditionedTaskLogs (CoenRigs.Blocks): Settings_Combinations, every combination the conditions built at Go; Settings_Task, the task file as JSON; WorkflowData_Trials, each TrialRow.</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TaskConfig</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="task:SerializeToJson">
+                      <task:Formatting>Indented</task:Formatting>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Blocks:ConditionedTaskLogs.bonsai" />
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="1" Label="Source1" />
+                  <Edge From="1" To="2" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="GroupWorkflow">
+              <Name>StartGate</Name>
+              <Description>From Go, each position with the tile map and the trial's start zone (StartZone) as a WorkflowData_Position row with inStartZone, logged row by row (one file for the experiment); the gate (StartGate) open once the mouse has been found inside the start tile for its dwell, closed on leaving, on a lost frame and when the start zone changes (StartGateOpen, RunTrials' gate).</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>Positions</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TileMap</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TrialRules</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="ext:StartZone" />
+                  </Expression>
+                  <Expression xsi:type="rx:PublishSubject">
+                    <Name>PositionRows</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>PositionRows</Name>
+                  </Expression>
+                  <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Logging:LogWorkflowData.bonsai">
+                    <Description>The positions, one file for the experiment once its folder exists: WorkflowData_Position, row by row, the columns of schemas\position-columns.yml.</Description>
+                    <LogName>WorkflowData_Position</LogName>
+                    <Selector />
+                    <AutoFlush>true</AutoFlush>
+                    <PublishRows>false</PublishRows>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>PositionRows</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="ext:StartGate" />
+                  </Expression>
+                  <Expression xsi:type="rx:PublishSubject">
+                    <Name>StartGateOpen</Name>
+                  </Expression>
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="3" Label="Source1" />
+                  <Edge From="1" To="3" Label="Source2" />
+                  <Edge From="2" To="3" Label="Source3" />
+                  <Edge From="3" To="4" Label="Source1" />
+                  <Edge From="5" To="6" Label="Source1" />
+                  <Edge From="7" To="8" Label="Source1" />
+                  <Edge From="8" To="9" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="GroupWorkflow">
+              <Name>Trials</Name>
+              <Description>The trials (TrialRules, run by lib-coen-rigs' TrialLoop, RunTrials) on the Harp clock, from the next tick once the experiment folder exists (OnNextTick): each drawn at its interval's start, started once the interval, the lick quiet wait and the start gate (StartGateOpen) allow, the tile lit, the first lick in the response window the choice, the outcome, its timeout; ended by the controller's stop (every tile off at Stopping). Inputs: the rules, the clock, both lick states, the gate and the positions (the mouse at the stimulus). Each event into TrialEvents; each trial at its start into Trial.</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TrialRules</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>PathPrefix</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="rx:Zip" />
+                  </Expression>
+                  <Expression xsi:type="MemberSelector">
+                    <Selector>Item1</Selector>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>Timestamp</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Name>OnNextTick</Name>
+                    <Description>The rules, once the experiment folder exists, stamped with the next Harp clock tick and given from the clock's thread: the first trial's interval starts then.</Description>
+                    <Combinator xsi:type="core:OnNextTick" />
+                  </Expression>
+                  <Expression xsi:type="MemberSelector">
+                    <Selector>Value</Selector>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>Timestamp</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>LickStateLeft</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>LickStateRight</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>StartGateOpen</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>Positions</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Name>RunTrials</Name>
+                    <Combinator xsi:type="ext:RunTrials" />
+                  </Expression>
+                  <Expression xsi:type="MulticastSubject">
+                    <Name>TrialEvents</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TrialEvents</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="trl:PickTrialEvents">
+                      <trl:Kind>Start</trl:Kind>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="MemberSelector">
+                    <Selector>Trial</Selector>
+                  </Expression>
+                  <Expression xsi:type="MulticastSubject">
+                    <Name>Trial</Name>
+                  </Expression>
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="2" Label="Source1" />
+                  <Edge From="1" To="2" Label="Source2" />
+                  <Edge From="2" To="3" Label="Source1" />
+                  <Edge From="3" To="5" Label="Source1" />
+                  <Edge From="4" To="5" Label="Source2" />
+                  <Edge From="5" To="6" Label="Source1" />
+                  <Edge From="6" To="12" Label="Source1" />
+                  <Edge From="7" To="12" Label="Source2" />
+                  <Edge From="8" To="12" Label="Source3" />
+                  <Edge From="9" To="12" Label="Source4" />
+                  <Edge From="10" To="12" Label="Source5" />
+                  <Edge From="11" To="12" Label="Source6" />
+                  <Edge From="12" To="13" Label="Source1" />
+                  <Edge From="14" To="15" Label="Source1" />
+                  <Edge From="15" To="16" Label="Source1" />
+                  <Edge From="16" To="17" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="SubscribeSubject">
+              <Name>Trial</Name>
+            </Expression>
+            <Expression xsi:type="Combinator">
+              <Combinator xsi:type="rx:WithLatestFrom" />
+            </Expression>
+            <Expression xsi:type="SubscribeSubject">
+              <Name>TrialRules</Name>
+            </Expression>
+            <Expression xsi:type="MemberSelector">
+              <Selector>Item2.Seed</Selector>
+            </Expression>
+            <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Logging:LogRngSeed.bonsai">
+              <Description>The seed every draw of the experiment follows from (the task file's rngSeed, or one drawn at Go when it is null), logged once at trial 1's start.</Description>
+            </Expression>
+            <Expression xsi:type="GroupWorkflow">
+              <Name>Outcomes</Name>
+              <Description>Each outcome (TrialEvents' Outcome): a rewarded one's reward into RewardRequests (Rewards, the target's valve); its row into TrialRow once the valve's RewardDelivered came for it (RewardedAsDelivered: not rewarded when the next outcome comes first, no row when the stop comes first). TrialOutcomeEffects' reward half: the arena has no speakers, so no penalty sound.</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TrialEvents</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="trl:PickTrialEvents">
+                      <trl:Kind>Outcome</trl:Kind>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="MemberSelector">
+                    <Selector>Outcome</Selector>
+                  </Expression>
+                  <Expression xsi:type="rx:Condition">
+                    <Name>Rewarded?</Name>
+                    <Workflow>
+                      <Nodes>
+                        <Expression xsi:type="WorkflowInput">
+                          <Name>Source1</Name>
+                        </Expression>
+                        <Expression xsi:type="MemberSelector">
+                          <Selector>Rewarded</Selector>
+                        </Expression>
+                        <Expression xsi:type="WorkflowOutput" />
+                      </Nodes>
+                      <Edges>
+                        <Edge From="0" To="1" Label="Source1" />
+                        <Edge From="1" To="2" Label="Source1" />
+                      </Edges>
+                    </Workflow>
+                  </Expression>
+                  <Expression xsi:type="MemberSelector">
+                    <Selector>Reward</Selector>
+                  </Expression>
+                  <Expression xsi:type="MulticastSubject">
+                    <Name>RewardRequests</Name>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>RewardDelivered</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="trl:RewardedAsDelivered" />
+                  </Expression>
+                  <Expression xsi:type="MulticastSubject">
+                    <Name>TrialRow</Name>
+                  </Expression>
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="1" Label="Source1" />
+                  <Edge From="1" To="2" Label="Source1" />
+                  <Edge From="2" To="3" Label="Source1" />
+                  <Edge From="3" To="4" Label="Source1" />
+                  <Edge From="4" To="5" Label="Source1" />
+                  <Edge From="2" To="7" Label="Source1" />
+                  <Edge From="6" To="7" Label="Source2" />
+                  <Edge From="7" To="8" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="GroupWorkflow">
+              <Name>ArenaCommands</Name>
+              <Description>Every LED arena command: the tile mapping's lights (TileMapSteps' Light) and the trials' (ArenaLights: every tile off at the first event, the stimulus tile at Update, off at StimulusOff and Stopping), each as the arena's frame against its rig.yml entry (ArenaFrame) into LedArena-Main.Commands.</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TileMapSteps</Name>
+                  </Expression>
+                  <Expression xsi:type="scr:ExpressionCondition">
+                    <scr:Expression>Light != null</scr:Expression>
+                  </Expression>
+                  <Expression xsi:type="MemberSelector">
+                    <Selector>Light</Selector>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TrialEvents</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="ext:ArenaLights" />
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="rx:Merge" />
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>LedArena-Main</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="rx:WithLatestFrom" />
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="ext:ArenaFrame" />
+                  </Expression>
+                  <Expression xsi:type="MulticastSubject">
+                    <Name>LedArena-Main.Commands</Name>
+                  </Expression>
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="1" Label="Source1" />
+                  <Edge From="1" To="2" Label="Source1" />
+                  <Edge From="2" To="5" Label="Source1" />
+                  <Edge From="3" To="4" Label="Source1" />
+                  <Edge From="4" To="5" Label="Source2" />
+                  <Edge From="5" To="7" Label="Source1" />
+                  <Edge From="6" To="7" Label="Source2" />
+                  <Edge From="7" To="8" Label="Source1" />
+                  <Edge From="8" To="9" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+            <Expression xsi:type="GroupWorkflow">
+              <Name>Status</Name>
+              <Description>The current trial's facts as metrics, named as WorkflowData_Trials's columns: the shared trialNumber, trialType and rewardOfferedUl (CoenRigs.Control ReportTrialMetrics), then the task's own target and stimulusTile (curriculumStage is TaskRules'); app-rig-control computes counts, water and performance from the files.</Description>
+              <Workflow>
+                <Nodes>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>Trial</Name>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="orcl:ReportTrialMetrics">
+                      <orcl:Members>trialNumber,trialType,rewardOfferedUl</orcl:Members>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="MemberSelector">
+                    <Selector>target</Selector>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="orcl:ReportMetric">
+                      <orcl:Name>target</orcl:Name>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="MemberSelector">
+                    <Selector>stimulusTile</Selector>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="orcl:ReportMetric">
+                      <orcl:Name>stimulusTile</orcl:Name>
+                    </Combinator>
+                  </Expression>
+                </Nodes>
+                <Edges>
+                  <Edge From="0" To="1" Label="Source1" />
+                  <Edge From="1" To="2" Label="Source1" />
+                  <Edge From="2" To="3" Label="Source1" />
+                  <Edge From="1" To="4" Label="Source1" />
+                  <Edge From="4" To="5" Label="Source1" />
+                </Edges>
+              </Workflow>
+            </Expression>
+          </Nodes>
+          <Edges>
+            <Edge From="9" To="10" Label="Source1" />
+            <Edge From="11" To="10" Label="Source2" />
+            <Edge From="10" To="12" Label="Source1" />
+            <Edge From="12" To="13" Label="Source1" />
+          </Edges>
+        </Workflow>
+      </Expression>
+      <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Blocks:ExperimentRecords.bonsai">
+        <Description>The controller's events (LogControlEvents), every Harp device in rig.yml checked at Start and recorded (the Behavior board, the timestamp generator and both Lickety Splits), and manifest.json (the machine, this repo's commit, who launched it and sent Go, rig.yml and every file it names by hash, the trial and position columns, and what the experiment must leave: a folder for each device, the Harp records, the settings files, the tile map and WorkflowData Trials, Events and Position). Last but LiveView, as it finds each device by the subjects published before it.</Description>
+        <IngestScripts />
+        <ExpectedFiles>auto;harp;Settings/Settings_Rig_;Settings/Settings_Task_;Settings/Settings_Combinations_;Settings/Settings_Experiment_;Settings/Settings_TileMap_;WorkflowData/WorkflowData_Trials_;WorkflowData/WorkflowData_Events_;WorkflowData/WorkflowData_Position_</ExpectedFiles>
+        <TrialColumns>schemas\trial-columns.yml</TrialColumns>
+        <StreamColumns>WorkflowData_Position=schemas\position-columns.yml</StreamColumns>
+      </Expression>
+      <Expression xsi:type="lv:StreamDevices">
+        <Name>LiveView</Name>
+        <Description>Streams every device in this machine's rig.yml that the workflow publishes, over ZeroMQ, for the live view (CoenRigs.LiveView): data on TCP 5556, video on 5558 (the overhead camera as Camera-Overhead.video), from Start, in ready mode too. Last in the workflow, because it streams only subjects built before it. A port already in use stops the workflow at Start.</Description>
+        <lv:DataPort>5556</lv:DataPort>
+        <lv:VideoPort>5558</lv:VideoPort>
+      </Expression>
+    </Nodes>
+    <Edges>
+      <Edge From="0" To="1" Label="Source1" />
+      <Edge From="2" To="3" Label="Source1" />
+    </Edges>
   </Workflow>
 </WorkflowBuilder>
