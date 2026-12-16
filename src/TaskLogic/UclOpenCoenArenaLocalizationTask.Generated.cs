@@ -1055,13 +1055,15 @@ namespace UclOpenCoenArenaLocalizationTask
 
     /// <summary>
     /// Where a trial starts: after the interval, the trial starts only once the overhead camera has found the mouse inside
-    ///tile for dwellSeconds of Harp time without a break (StartZone in src/TaskLogic, the trial loop's start gate). Each a
-    ///list one entry of which each trial draws.
+    ///tile for dwellSeconds of Harp time without a break (StartZone in src/TaskLogic, the trial loop's start gate); a tile
+    ///null is no start zone, and the trial starts wherever the mouse is (a training stage's). Each a list one entry of which
+    ///each trial draws, so a condition may set it.
     /// </summary>
     [System.CodeDom.Compiler.GeneratedCodeAttribute("Bonsai.Sgen", "0.9.0.0 (Newtonsoft.Json v13.0.0.0, YamlDotNet v16.0.0.0)")]
     [System.ComponentModel.DescriptionAttribute(@"Where a trial starts: after the interval, the trial starts only once the overhead camera has found the mouse inside
-    tile for dwellSeconds of Harp time without a break (StartZone in src/TaskLogic, the trial loop's start gate). Each a
-    list one entry of which each trial draws.")]
+    tile for dwellSeconds of Harp time without a break (StartZone in src/TaskLogic, the trial loop's start gate); a tile
+    null is no start zone, and the trial starts wherever the mouse is (a training stage's). Each a list one entry of which
+    each trial draws, so a condition may set it.")]
     [Bonsai.WorkflowElementCategoryAttribute(Bonsai.ElementCategory.Source)]
     [Bonsai.CombinatorAttribute(MethodName="Generate")]
     public partial class StartZone
@@ -1084,13 +1086,14 @@ namespace UclOpenCoenArenaLocalizationTask
         }
     
         /// <summary>
-        /// The tile the mouse must be in for the trial to start, by its name in rig.yml's ledArena.main.tiles (checked at Go)
+        /// The tile the mouse must be in for the trial to start, by its name in rig.yml's ledArena.main.tiles (checked at Go); null: no start zone, the trial starts wherever the mouse is, and dwellSeconds is unused
         /// </summary>
         [System.Xml.Serialization.XmlIgnoreAttribute()]
         [Newtonsoft.Json.JsonPropertyAttribute("tile")]
         [YamlDotNet.Serialization.YamlMemberAttribute(Alias="tile")]
         [System.ComponentModel.DescriptionAttribute("The tile the mouse must be in for the trial to start, by its name in rig.yml\'s le" +
-            "dArena.main.tiles (checked at Go)")]
+            "dArena.main.tiles (checked at Go); null: no start zone, the trial starts whereve" +
+            "r the mouse is, and dwellSeconds is unused")]
         public System.Collections.Generic.List<string> Tile
         {
             get
@@ -1104,13 +1107,14 @@ namespace UclOpenCoenArenaLocalizationTask
         }
     
         /// <summary>
-        /// How long the mouse must stay inside tile, found in every frame, before the trial starts, in seconds; 0 starts it on the first frame inside; at most 10 s
+        /// How long the mouse must stay inside tile, found in every frame, before the trial starts, in seconds; 0 starts it on the first frame inside; at most 10 s; unused when tile is null
         /// </summary>
         [System.Xml.Serialization.XmlIgnoreAttribute()]
         [Newtonsoft.Json.JsonPropertyAttribute("dwellSeconds")]
         [YamlDotNet.Serialization.YamlMemberAttribute(Alias="dwellSeconds")]
         [System.ComponentModel.DescriptionAttribute("How long the mouse must stay inside tile, found in every frame, before the trial " +
-            "starts, in seconds; 0 starts it on the first frame inside; at most 10 s")]
+            "starts, in seconds; 0 starts it on the first frame inside; at most 10 s; unused " +
+            "when tile is null")]
         public System.Collections.Generic.List<double> DwellSeconds
         {
             get

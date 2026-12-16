@@ -26,8 +26,8 @@ public class Trial : ConditionedTrial
     public int stimulusRed;               // its colour after brightness, each 0 to 255
     public int stimulusGreen;
     public int stimulusBlue;
-    public string startZoneTile;          // the tile the mouse waits in before the trial starts
-    public double startZoneDwellSeconds;  // how long, without a break
+    public string startZoneTile;          // the tile the mouse waits in before the trial starts; empty with no start zone
+    public double startZoneDwellSeconds;  // how long, without a break; NaN with no start zone
     public double mouseXPixels = double.NaN;  // where the camera last found the mouse at the stimulus, NaN if not found
     public double mouseYPixels = double.NaN;
     internal TaskParameters values;       // its combination's values, which the rules read per trial
@@ -228,7 +228,7 @@ public class TrialDraw
         else if (task.Repeats.RepeatOn == RepeatOn.Never && task.Repeats.MaxRepeats > 0) problems.Add("repeats.repeatOn never needs repeats.maxRepeats 0");
         else if (task.Repeats.RepeatOn != RepeatOn.Never && task.Repeats.MaxRepeats == 0) problems.Add("repeats.maxRepeats 0 needs repeats.repeatOn never");
         var visual = task.VisualStimulus;
-        problems.AddRange(visual.Tile.Select(t => arena.TileProblem("visualStimulus.tile", t)).Concat(task.StartZone.Tile.Select(t => arena.TileProblem("startZone.tile", t))).Where(p => p != null));
+        problems.AddRange(visual.Tile.Select(t => arena.TileProblem("visualStimulus.tile", t)).Concat(task.StartZone.Tile.Where(t => t != null).Select(t => arena.TileProblem("startZone.tile", t))).Where(p => p != null));
         if (visual.Red.Concat(visual.Green).Concat(visual.Blue).Any(c => c < 0 || c > 255)) problems.Add("visualStimulus.red, green and blue must each be 0 to 255");
         if (visual.Brightness.Any(b => !(b >= 0 && b <= 1))) problems.Add("visualStimulus.brightness must each be 0 to 1");
         if (task.StartZone.DwellSeconds.Any(d => !(d >= 0 && d <= 10))) problems.Add("startZone.dwellSeconds must each be 0 to 10");
@@ -321,8 +321,10 @@ public class TrialDraw
         trial.stimulusRed = Scaled(visual.Red[0], visual.Brightness[0]);
         trial.stimulusGreen = Scaled(visual.Green[0], visual.Brightness[0]);
         trial.stimulusBlue = Scaled(visual.Blue[0], visual.Brightness[0]);
-        trial.startZoneTile = p.StartZone.Tile[0];
-        trial.startZoneDwellSeconds = p.StartZone.DwellSeconds[0];
+        // A start tile null is no start zone: the row's startZoneTile empty, its dwell NaN (unused, as trial-columns.yml's nanWhen says).
+        var startTile = p.StartZone.Tile[0];
+        trial.startZoneTile = startTile ?? "";
+        trial.startZoneDwellSeconds = startTile == null ? double.NaN : p.StartZone.DwellSeconds[0];
         return trial;
     }
 
@@ -421,7 +423,7 @@ public class TrialRules : ITrialRules<Trial, TileLight, TrialOutcome>
     /// each a row the trial log's trialCombinationId names.</summary>
     public string CombinationsJson { get { return TrialConditions.CombinationsJson(draw.Task, draw.Conditions, TrialDraw.Schema); } }
 
-    /// <summary>The start zone of the trial drawn last (its tile and dwell), null before the first: StartZone reads it.</summary>
+    /// <summary>The start zone of the trial drawn last (its tile and dwell; IsOff with none), null before the first: StartZone and StartGate read it.</summary>
     public StartZoneSpec CurrentStartZone { get { return currentStartZone; } }
 
     /// <summary>The camera's latest sample (RunTrials feeds it): the trial's mouseXPixels and mouseYPixels at its stimulus.</summary>

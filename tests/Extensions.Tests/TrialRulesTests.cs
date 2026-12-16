@@ -151,6 +151,29 @@ public class TrialRulesTests
     }
 
     [TestMethod]
+    public void AStartTileNullIsNoStartZoneInTheTaskOrACondition()
+    {
+        // The task's start tile null: every trial starts wherever the mouse is; its row's startZoneTile empty, dwell NaN.
+        var rules = Fixture.Rules(Fixture.Text(@"tile: \[tile17\]", "tile: [null]"));
+        var t = rules.Draw(null);
+        Assert.AreEqual("", t.startZoneTile);
+        Assert.IsTrue(double.IsNaN(t.startZoneDwellSeconds));
+        Assert.IsTrue(rules.CurrentStartZone.IsOff);
+        var row = rules.ResponseEnd(t, Fixture.Times(8, 3)).Row.Value;
+        Assert.AreEqual("", row.startZoneTile);
+        Assert.IsTrue(double.IsNaN(row.startZoneDwellSeconds));
+        // A condition's own: its trials have none, the other's keep the task's tile17; both are combinations.
+        var mixed = Fixture.Rules(Fixture.Text(@"set: \{ target: right, ", "set: { target: right, startZone.tile: [null], "));
+        foreach (var trial in Enumerable.Range(0, 50).Select(_ => mixed.Draw(null)))
+        {
+            Assert.AreEqual(trial.target == TargetWords.Right ? "" : "tile17", trial.startZoneTile);
+            Assert.AreEqual(trial.target == TargetWords.Right, double.IsNaN(trial.startZoneDwellSeconds));
+        }
+        // Only a tile the rig lacks is refused, never null.
+        StringAssert.Contains(Fixture.Refusal(Fixture.Text(@"tile: \[tile17\]", "tile: [null, tile26]")), "startZone.tile tile26 is not a tile");
+    }
+
+    [TestMethod]
     public void TheColourIsScaledByBrightnessAndRounded()
     {
         Assert.AreEqual(128, TrialDraw.Scaled(255, 0.5));

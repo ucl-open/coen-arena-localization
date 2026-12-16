@@ -266,9 +266,10 @@ public class StartZoneTests
         rules.Draw(null);
         var rows = new List<Timestamped<PositionRow>>();
         var gate = new List<bool>();
-        var published = new StartZone().Process(positions, map, new BehaviorSubject<TrialRules>(rules)).Publish();
+        var ruled = new BehaviorSubject<TrialRules>(rules);
+        var published = new StartZone().Process(positions, map, ruled).Publish();
         published.Subscribe(rows.Add);
-        new StartGate().Process(published).Subscribe(gate.Add);
+        new StartGate().Process(published, ruled).Subscribe(gate.Add);
         published.Connect();
         foreach (var sample in new[] { At(0, 5), At(0.1, 15), At(0.2, 15), At(0.3, 15), At(0.4, 15), At(0.5, 5) }) positions.OnNext(sample);
         Assert.AreEqual(6, rows.Count);
@@ -277,5 +278,31 @@ public class StartZoneTests
         Assert.AreEqual(30L, rows[3].Value.frameId);
         Assert.AreEqual(15.0, rows[3].Value.xPixels);
         CollectionAssert.AreEqual(new[] { false, true, false }, gate.ToArray(), "false at once, then each change");
+    }
+
+    [TestMethod]
+    public void WithNoStartZoneTheGateIsOpenWhereverTheMouseIsAndItIsInNoStartZone()
+    {
+        // A condition with startZone.tile null: its trials start wherever the mouse is, found or not, and no frame is inStartZone.
+        var rules = Fixture.Rules(Fixture.Text(@"set: \{ target: left, ", "set: { target: left, startZone.tile: [null], ", @"tile: \[tile17\]", "tile: [tile02]"));
+        Trial trial;
+        do trial = rules.Draw(null); while (trial.target != TargetWords.Left);
+        Assert.IsTrue(rules.CurrentStartZone.IsOff);
+        Assert.IsFalse(new StartZoneGate().Update(At(0.0, 15), Map(), rules.CurrentStartZone), "in no start zone");
+        var positions = new Subject<PositionSample>();
+        var ruled = new BehaviorSubject<TrialRules>(rules);
+        var rows = new List<Timestamped<PositionRow>>();
+        var gate = new List<bool>();
+        var published = new StartZone().Process(positions, new BehaviorSubject<TileMap>(Map()), ruled).Publish();
+        published.Subscribe(rows.Add);
+        new StartGate().Process(published, ruled).Subscribe(gate.Add);
+        published.Connect();
+        foreach (var sample in new[] { At(0, 5), At(0.1, 15, false), At(0.2, 15) }) positions.OnNext(sample);
+        Assert.IsTrue(rows.All(r => !r.Value.inStartZone));
+        CollectionAssert.AreEqual(new[] { false, true }, gate.ToArray(), "open from the first frame");
+        // The next trial with the task's start tile closes it again until the mouse dwells there.
+        do trial = rules.Draw(null); while (trial.target != TargetWords.Right);
+        positions.OnNext(At(0.3, 15));
+        CollectionAssert.AreEqual(new[] { false, true, false }, gate.ToArray());
     }
 }

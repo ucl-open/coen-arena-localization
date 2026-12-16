@@ -105,6 +105,9 @@ def test_the_start_gate_and_positions_come_from_the_tracker():
     nodes, edges = _scope("StartGate")
     (zone,) = [i for i, n in enumerate(nodes) if _kind(n) == "ext:StartZone"]
     assert _into(nodes, edges, zone) == {"Source1": "Positions", "Source2": "TileMap", "Source3": "TrialRules"}
+    (gate,) = [i for i, n in enumerate(nodes) if _kind(n) == "ext:StartGate"]
+    assert _into(nodes, edges, gate) == {"Source1": "PositionRows", "Source2": "TrialRules"}
+    assert [nodes[b].findtext(W + "Name") for a, b, _ in edges if a == gate] == ["StartGateOpen"]
     log = next(n for n in nodes if n.get("Path") == "CoenRigs.Logging:LogWorkflowData.bonsai")
     assert log.findtext(W + "LogName") == "WorkflowData_Position"
     records = next(e for e in MAIN.iter(W + "Expression") if e.get("Path") == lint.EXPERIMENT_RECORDS)

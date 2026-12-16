@@ -4,7 +4,8 @@ using System;
 using System.ComponentModel;
 using System.Reactive.Linq;
 
-/// <summary>Where a trial starts: the tile the mouse must be in and for how long (a trial's startZone, TrialRules.CurrentStartZone).</summary>
+/// <summary>Where a trial starts: the tile the mouse must be in and for how long (a trial's startZone, TrialRules.CurrentStartZone);
+/// a tile empty or null is no start zone (IsOff), the trial starting wherever the mouse is.</summary>
 public class StartZoneSpec
 {
     public StartZoneSpec(string tile, double dwellSeconds)
@@ -19,9 +20,12 @@ public class StartZoneSpec
     /// <summary>Gets how long the mouse must stay in it, found in every frame, in seconds of Harp time.</summary>
     public double DwellSeconds { get; private set; }
 
+    /// <summary>Gets whether there is no start zone (no tile): the start gate is open whatever the mouse does.</summary>
+    public bool IsOff { get { return string.IsNullOrEmpty(Tile); } }
+
     public bool SameAs(StartZoneSpec other)
     {
-        return other != null && other.Tile == Tile && other.DwellSeconds == DwellSeconds;
+        return other != null && (other.Tile ?? "") == (Tile ?? "") && (other.DwellSeconds == DwellSeconds || (double.IsNaN(other.DwellSeconds) && double.IsNaN(DwellSeconds)));
     }
 }
 
@@ -29,7 +33,8 @@ public class StartZoneSpec
 /// The start gate's rule, apart from Bonsai so a test can run it: open once the mouse has been found inside the start tile
 /// (TileMap.Contains at its centroid) in every frame for DwellSeconds of Harp time, from the first such frame; closed when a
 /// frame finds it outside or not at all, before the map or the first trial, and whenever the start zone changes (a new
-/// trial's tile or dwell), until the mouse has dwelt again.
+/// trial's tile or dwell), until the mouse has dwelt again. With no start zone (IsOff) it stays closed: the mouse is in no
+/// start zone, and StartGate opens the trial loop's gate itself.
 /// </summary>
 public class StartZoneGate
 {
@@ -48,7 +53,7 @@ public class StartZoneGate
             spec = zone;
             insideSince = double.NaN;
         }
-        var inside = zone != null && map != null && sample.Found && map.Contains(zone.Tile, sample.XPixels, sample.YPixels);
+        var inside = zone != null && !zone.IsOff && map != null && sample.Found && map.Contains(zone.Tile, sample.XPixels, sample.YPixels);
         if (!inside)
         {
             insideSince = double.NaN;
@@ -107,12 +112,25 @@ public class StartZone
 }
 
 [Combinator]
-[Description("The trial loop's start gate from StartZone's rows: false at once, then each change of inStartZone (RunTrials' startGate).")]
-[WorkflowElementCategory(ElementCategory.Transform)]
+[Description("The trial loop's start gate (RunTrials' startGate): false at once, then each change, open after a row with inStartZone or while the trial drawn last has no start zone (TrialRules.CurrentStartZone.IsOff), each checked at every row. Inputs: StartZone's rows and the rules.")]
+[WorkflowElementCategory(ElementCategory.Combinator)]
 public class StartGate
 {
-    public IObservable<bool> Process(IObservable<Timestamped<PositionRow>> source)
+    public IObservable<bool> Process(IObservable<Timestamped<PositionRow>> source, IObservable<TrialRules> rules)
     {
-        return source.Select(row => row.Value.inStartZone).StartWith(false).DistinctUntilChanged();
+        return Observable.Defer(() =>
+        {
+            TrialRules latest = null;
+            var ruled = rules.Do(r => latest = r).IgnoreElements().Select(_ => false);
+            var open = source.Select(row => row.Value.inStartZone || Off(latest));
+            return open.Publish(o => Observable.Merge(o, ruled.TakeUntil(o.LastOrDefaultAsync()))).StartWith(false).DistinctUntilChanged();
+        });
+    }
+
+    /// <summary>Whether the trial drawn last has no start zone: false before the rules or the first draw.</summary>
+    public static bool Off(TrialRules rules)
+    {
+        var zone = rules == null ? null : rules.CurrentStartZone;
+        return zone != null && zone.IsOff;
     }
 }

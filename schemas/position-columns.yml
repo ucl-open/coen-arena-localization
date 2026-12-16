@@ -27,4 +27,4 @@ found:
   description: True when the largest blob had at least rig.yml's ledArena tracking.minAreaPixels.
 inStartZone:
   type: bool
-  description: 'True when the start gate was open after this frame: the mouse found inside the current trial''s startZone.tile (by the tile map, Settings_TileMap) in every frame for its startZone.dwellSeconds. False before the tile map and the first trial, and from the frame the mouse leaves or is lost.'
+  description: 'True when the start gate was open after this frame: the mouse found inside the current trial''s startZone.tile (by the tile map, Settings_TileMap) in every frame for its startZone.dwellSeconds. False before the tile map and the first trial, while the trial has no start zone (startZone.tile null: the trial starts wherever the mouse is), and from the frame the mouse leaves or is lost.'

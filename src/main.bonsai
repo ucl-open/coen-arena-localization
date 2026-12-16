@@ -368,7 +368,7 @@
             </Expression>
             <Expression xsi:type="GroupWorkflow">
               <Name>StartGate</Name>
-              <Description>From Go, each position with the tile map and the trial's start zone (StartZone) as a WorkflowData_Position row with inStartZone, logged row by row (one file for the experiment); the gate (StartGate) open once the mouse has been found inside the start tile for its dwell, closed on leaving, on a lost frame and when the start zone changes (StartGateOpen, RunTrials' gate).</Description>
+              <Description>Each position with the tile map and the trial's start zone (StartZone) as a WorkflowData_Position row with inStartZone, logged row by row from Go (one file for the experiment); the gate (StartGate) open once the mouse has been found inside the start tile for its dwell, closed on leaving, on a lost frame and when the start zone changes, and open while the trial has no start zone (startZone.tile null; StartGateOpen, RunTrials' gate).</Description>
               <Workflow>
                 <Nodes>
                   <Expression xsi:type="SubscribeSubject">
@@ -399,6 +399,9 @@
                   <Expression xsi:type="SubscribeSubject">
                     <Name>PositionRows</Name>
                   </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TrialRules</Name>
+                  </Expression>
                   <Expression xsi:type="Combinator">
                     <Combinator xsi:type="ext:StartGate" />
                   </Expression>
@@ -412,8 +415,9 @@
                   <Edge From="2" To="3" Label="Source3" />
                   <Edge From="3" To="4" Label="Source1" />
                   <Edge From="5" To="6" Label="Source1" />
-                  <Edge From="7" To="8" Label="Source1" />
-                  <Edge From="8" To="9" Label="Source1" />
+                  <Edge From="7" To="9" Label="Source1" />
+                  <Edge From="8" To="9" Label="Source2" />
+                  <Edge From="9" To="10" Label="Source1" />
                 </Edges>
               </Workflow>
             </Expression>

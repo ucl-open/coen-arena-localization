@@ -191,3 +191,18 @@ def test_weights_may_add_to_the_draw_s_int_and_no_more():
 
 def test_the_quiet_wait_note_says_it_holds_the_start_zone_wait():
     assert "start zone" in UclOpenCoenArenaLocalizationTaskParameters.model_fields["trial_structure"].annotation.__doc__
+
+
+def test_a_start_tile_null_is_no_start_zone_in_the_task_or_a_condition():
+    # startZone.tile null, written [null] as every absent list value: the trial starts wherever the mouse is.
+    assert _with(startZone={"tile": [None]}).start_zone.tile == [None]
+    _with(trialConditions=[{"weight": 1, "set": {"target": "left", "startZone.tile": [None]}}, {"weight": 1, "set": {"target": "right"}}])
+    assert {"type": "null"} in json.loads(SCHEMA.read_text(encoding="utf-8"))["$defs"]["StartZone"]["properties"]["tile"]["items"]["anyOf"]
+    with pytest.raises(ValidationError):
+        _with(visualStimulus={"tile": [None]})   # the lit tile is always one
+
+
+def test_the_dwell_column_is_nan_where_there_is_no_start_tile():
+    # The lab's convention for an unused value: NaN, checked by coen_rigs.trial_log from nanWhen.
+    columns = yaml.safe_load((ROOT / "schemas" / "trial-columns.yml").read_text(encoding="utf-8"))
+    assert columns["startZoneDwellSeconds"]["nanWhen"] == {"column": "startZoneTile", "equals": None}

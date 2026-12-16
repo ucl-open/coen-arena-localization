@@ -4,7 +4,8 @@
 #
 # Each column: type (int, double, bool or string), and where they apply values (the strings it may hold),
 # unit, description (what it is), and note (this task's detail); copyOf, a task path (dotted) the column copies from the
-# trial's Settings_Combinations row (else Settings_Task). The names and types must also be in the lab's Data Dictionary
+# trial's Settings_Combinations row (else Settings_Task), and nanWhen {column, equals}, the rows where it is NaN instead,
+# which coen_rigs.trial_log checks on every load. The names and types must also be in the lab's Data Dictionary
 # (K:\config\data-dictionary.json, edited on app-rig-control's Lab Names page): app-rig-control checks both before it
 # launches the workflow.
 #
@@ -49,7 +50,7 @@ quietWaitSeconds:
   type: double
   unit: s
   description: How long the quiet waits (lickQuietSeconds, wheelQuietSeconds and wheelQuietCm; CoenRigs.Core QuietWait) held this trial's start past the end of its interval less the lead; 0 with the waits off or a quiet mouse.
-  note: 'Here it includes the start zone''s wait: the trial starts only once the overhead camera has found the mouse inside startZone.tile for startZone.dwellSeconds without a break (the trial loop''s start gate), so quietWaitSeconds also counts the time the mouse took to reach and stay in the start tile.'
+  note: 'Here it includes the start zone''s wait: the trial starts only once the overhead camera has found the mouse inside startZone.tile for startZone.dwellSeconds without a break (the trial loop''s start gate), so quietWaitSeconds also counts the time the mouse took to reach and stay in the start tile. With no start zone (startZone.tile null) the gate is open from the first camera frame after the trial is drawn.'
 trialStartTime:
   type: double
   unit: s
@@ -129,13 +130,14 @@ stimulusBlue:
   description: 'Blue of the lit tile, 0 to 255: visualStimulus.blue times visualStimulus.brightness, rounded.'
 startZoneTile:
   type: string
-  description: The tile the mouse had to be in for the trial to start.
+  description: The tile the mouse had to be in for the trial to start; empty with no start zone (startZone.tile null), when the trial started wherever the mouse was.
   copyOf: startZone.tile
 startZoneDwellSeconds:
   type: double
   unit: s
-  description: How long the mouse had to stay inside startZoneTile, found in every camera frame, for the trial to start.
+  description: How long the mouse had to stay inside startZoneTile, found in every camera frame, for the trial to start; NaN with no start zone (startZoneTile empty), when startZone.dwellSeconds is unused.
   copyOf: startZone.dwellSeconds
+  nanWhen: {column: startZoneTile, equals: null}
 mouseXPixels:
   type: double
   unit: px

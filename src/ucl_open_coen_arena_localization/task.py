@@ -69,12 +69,16 @@ class Target(StrEnum):
 
 class StartZone(TaskBlock):
     """Where a trial starts: after the interval, the trial starts only once the overhead camera has found the mouse inside
-    tile for dwellSeconds of Harp time without a break (StartZone in src/TaskLogic, the trial loop's start gate). Each a
-    list one entry of which each trial draws."""
+    tile for dwellSeconds of Harp time without a break (StartZone in src/TaskLogic, the trial loop's start gate); a tile
+    null is no start zone, and the trial starts wherever the mouse is (a training stage's). Each a list one entry of which
+    each trial draws, so a condition may set it."""
 
-    tile: Many[TileName] = Field(default=["tile17"], description="The tile the mouse must be in for the trial to start, by its name in rig.yml's ledArena.main.tiles (checked at Go)")
+    tile: Many[TileName | None] = Field(
+        default=["tile17"],
+        description="The tile the mouse must be in for the trial to start, by its name in rig.yml's ledArena.main.tiles (checked at Go); null: no start zone, the trial starts wherever the mouse is, and dwellSeconds is unused",
+    )
     dwell_seconds: Many[Annotated[Double, Field(ge=0, le=10)]] = Field(
-        default=[0.2], description="How long the mouse must stay inside tile, found in every frame, before the trial starts, in seconds; 0 starts it on the first frame inside; at most 10 s"
+        default=[0.2], description="How long the mouse must stay inside tile, found in every frame, before the trial starts, in seconds; 0 starts it on the first frame inside; at most 10 s; unused when tile is null"
     )
 
 
