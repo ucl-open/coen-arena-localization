@@ -1,35 +1,10 @@
 using Bonsai;
 using Bonsai.Harp;
+using CoenRigs.Devices;
 using CoenRigs.Video;
-using OpenCV.Net;
 using System;
 using System.ComponentModel;
 using System.Reactive.Linq;
-using System.Runtime.InteropServices;
-
-/// <summary>A camera frame's pixels as 8-bit grey, row by row (a colour frame converted).</summary>
-public static class Frames
-{
-    /// <summary>The image's grey pixels, <paramref name="stride"/> bytes a row; an 8-bit grey or BGR image only.</summary>
-    public static byte[] Gray(IplImage image, out int width, out int height, out int stride)
-    {
-        if (image == null) throw new ArgumentNullException("image");
-        if (image.Depth != IplDepth.U8 || (image.Channels != 1 && image.Channels != 3)) throw new InvalidOperationException("The overhead camera's frames must be 8-bit grey or BGR, not " + image.Depth + " with " + image.Channels + " channels.");
-        var gray = image;
-        if (image.Channels == 3)
-        {
-            gray = new IplImage(image.Size, IplDepth.U8, 1);
-            CV.CvtColor(image, gray, ColorConversion.Bgr2Gray);
-        }
-        width = gray.Width;
-        height = gray.Height;
-        stride = gray.WidthStep;
-        var pixels = new byte[stride * height];
-        Marshal.Copy(gray.ImageData, pixels, 0, pixels.Length);
-        if (!ReferenceEquals(gray, image)) gray.Dispose();
-        return pixels;
-    }
-}
 
 /// <summary>The largest blob of a frame (BlobFinder): its centroid and area in pixels; Found false (NaN, NaN, 0) when none is MinAreaPixels.</summary>
 public class Blob
@@ -148,7 +123,7 @@ public class MouseTracker
             return source.Select(frame =>
             {
                 int width, height, stride;
-                var gray = Frames.Gray(frame.Value.Image, out width, out height, out stride);
+                var gray = LitRegion.Gray(frame.Value.Image, out width, out height, out stride);
                 return Sample(gray, width, height, stride, frame.Seconds, frame.Value.ChunkData.FrameID);
             });
         });

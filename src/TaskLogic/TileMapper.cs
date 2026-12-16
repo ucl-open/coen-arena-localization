@@ -1,5 +1,6 @@
 using Bonsai;
 using Bonsai.Harp;
+using CoenRigs.Devices;
 using CoenRigs.Video;
 using Newtonsoft.Json;
 using OpenCV.Net;
@@ -22,31 +23,33 @@ public class TileRegion
     public int Bottom { get; internal set; }
 }
 
-/// <summary>Where each tile is in the overhead camera's image (TileMapping): a label per pixel, 0 for none, and each tile's
-/// region. Contains says whether a point is on a tile's pixels.</summary>
+/// <summary>Where each tile is in the overhead camera's image (TileMapping): each pixel's label (lib-coen-rigs LitLabels, 0 for
+/// none, else the tile's 1-based index) and each tile's region. Contains and TileAt say which tile a point is on.</summary>
 public class TileMap
 {
-    readonly byte[] labels;
+    readonly LitLabels labels;
     readonly string[] tiles;
     readonly Dictionary<string, TileRegion> regions = new Dictionary<string, TileRegion>();
 
-    /// <summary>A map of <paramref name="width"/> by <paramref name="height"/> pixels whose labels (row by row) are each 0 or a
-    /// 1-based index into <paramref name="tiles"/>; every tile must have a pixel.</summary>
-    public TileMap(int width, int height, string[] tiles, byte[] labels)
+    /// <summary>The map of <paramref name="labels"/>, each pixel 0 or a 1-based index into <paramref name="tiles"/>; every tile
+    /// must have a pixel. The labels are the map's from here on: add nothing to them after.</summary>
+    public TileMap(string[] tiles, LitLabels labels)
     {
-        if (labels == null || labels.Length != width * height) throw new ArgumentException("TileMap: labels must hold width x height pixels.");
-        Width = width;
-        Height = height;
+        if (tiles == null) throw new ArgumentNullException("tiles");
+        if (labels == null) throw new ArgumentNullException("labels");
+        Width = labels.Width;
+        Height = labels.Height;
         this.tiles = (string[])tiles.Clone();
-        this.labels = (byte[])labels.Clone();
+        this.labels = labels;
+        var all = labels.ToArray();
         var sumX = new double[tiles.Length];
         var sumY = new double[tiles.Length];
         var found = new TileRegion[tiles.Length];
-        for (int y = 0; y < height; y++)
+        for (int y = 0; y < Height; y++)
         {
-            for (int x = 0; x < width; x++)
+            for (int x = 0; x < Width; x++)
             {
-                int label = labels[y * width + x];
+                int label = all[y * Width + x];
                 if (label == 0) continue;
                 if (label > tiles.Length) throw new ArgumentException("TileMap: label " + label + " names no tile.");
                 var r = found[label - 1];
@@ -92,10 +95,15 @@ public class TileMap
     {
         var index = Array.IndexOf(tiles, tile);
         if (index < 0) Region(tile);
-        if (double.IsNaN(x) || double.IsNaN(y)) return false;
-        int px = (int)Math.Round(x), py = (int)Math.Round(y);
-        if (px < 0 || py < 0 || px >= Width || py >= Height) return false;
-        return labels[py * Width + px] == index + 1;
+        return labels.LabelAt(x, y) == index + 1;
+    }
+
+    /// <summary>The tile the point (<paramref name="x"/>, <paramref name="y"/>), in pixels, rounded to its pixel, is on; empty
+    /// on no tile, outside the image or for NaN.</summary>
+    public string TileAt(double x, double y)
+    {
+        var label = labels.LabelAt(x, y);
+        return label == 0 ? "" : tiles[label - 1];
     }
 
     /// <summary>Settings_TileMap's text: the image size and each tile's name, pixel count, centroid and bounding box.</summary>
@@ -126,7 +134,7 @@ public class TileMapStep
 
 /// <summary>
 /// Mapping the tiles, apart from Bonsai so a test can run it, one camera frame at a time: every tile off, then each tile in
-/// turn lit white for SettleFrames frames, its mask (each pixel above Threshold) taken on the last, then every tile off for
+/// turn lit white for SettleFrames frames, its mask (each pixel above Threshold, LitRegion.Above) taken on the last, then every tile off for
 /// SettleFrames frames; after the last tile, the map. A tile with no pixel above Threshold, or whose pixels another tile has
 /// already taken, stops the mapping, naming it.
 /// </summary>
@@ -135,7 +143,7 @@ public class TileMapping
     readonly string[] tiles;
     readonly int threshold;
     readonly int settleFrames;
-    byte[] labels;
+    LitLabels labels;
     int width, height;
     int tile = -1;      // the tile lit (or last lit), -1 before the first
     bool lit;
@@ -167,7 +175,7 @@ public class TileMapping
         {
             this.width = width;
             this.height = height;
-            labels = new byte[width * height];
+            labels = new LitLabels(width, height);
             frames = 0;
             return new TileMapStep { Light = TileLight.Off };
         }
@@ -188,31 +196,16 @@ public class TileMapping
             return new TileMapStep { Light = new TileLight(tiles[tile], 255, 255, 255) };
         }
         done = true;
-        return new TileMapStep { Map = new TileMap(width, height, tiles, labels) };
+        return new TileMapStep { Map = new TileMap(tiles, labels) };
     }
 
+    // The lit tile's pixels above the threshold (LitRegion.Above) take its label (LitLabels.Add); a pixel an earlier tile took,
+    // or none taken, stops the mapping.
     void Capture(byte[] gray, int stride)
     {
-        var label = (byte)(tile + 1);
-        int count = 0;
-        string overlapped = null;
-        for (int y = 0; y < height; y++)
-        {
-            for (int x = 0; x < width; x++)
-            {
-                if (gray[y * stride + x] <= threshold) continue;
-                var at = y * width + x;
-                if (labels[at] != 0)
-                {
-                    overlapped = tiles[labels[at] - 1];
-                    continue;
-                }
-                labels[at] = label;
-                count++;
-            }
-        }
-        if (overlapped != null) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights pixels {1} already took: raise rig.yml's ledArena tileMapping.threshold ({2}) or check the arena's wiring.", tiles[tile], overlapped, threshold));
-        if (count == 0) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights no pixel above rig.yml's ledArena tileMapping.threshold ({1}): check the tile, the camera, or lower the threshold.", tiles[tile], threshold));
+        var overlap = labels.Add(LitRegion.Above(gray, width, height, stride, threshold), tile + 1);
+        if (overlap.Pixels > 0) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights pixels {1} already took: raise rig.yml's ledArena tileMapping.threshold ({2}) or check the arena's wiring.", tiles[tile], tiles[overlap.MostLabel - 1], threshold));
+        if (overlap.Taken == 0) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights no pixel above rig.yml's ledArena tileMapping.threshold ({1}): check the tile, the camera, or lower the threshold.", tiles[tile], threshold));
     }
 }
 
@@ -262,7 +255,7 @@ public class TileMapper
                 try
                 {
                     int width, height, stride;
-                    var gray = Frames.Gray(image, out width, out height, out stride);
+                    var gray = LitRegion.Gray(image, out width, out height, out stride);
                     step = mapping.Step(gray, width, height, stride);
                 }
                 catch (Exception e)

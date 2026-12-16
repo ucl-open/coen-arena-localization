@@ -1,5 +1,6 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Bonsai.Harp;
+using CoenRigs.Devices;
 using CoenRigs.Video;
 using System;
 using System.Collections.Generic;
@@ -131,6 +132,11 @@ public class TileMapperTests
         Assert.IsFalse(map.Contains("tile02", 10, 5), "the gap between tiles");
         Assert.IsFalse(map.Contains("tile02", double.NaN, 5));
         Assert.IsFalse(map.Contains("tile02", -3, 5));
+        Assert.AreEqual("tile02", map.TileAt(15, 5));
+        Assert.AreEqual("tile03", map.TileAt(23.4, 4.6), "rounded to its pixel");
+        Assert.AreEqual("", map.TileAt(10, 5), "the gap between tiles: none");
+        Assert.AreEqual("", map.TileAt(double.NaN, 5));
+        Assert.AreEqual("", map.TileAt(31, 5), "outside the image");
         var region = map.Region("tile03");
         Assert.AreEqual(30, region.PixelCount);
         Assert.AreEqual(23.5, region.CentroidX, 1e-9);
@@ -212,11 +218,17 @@ public class TileMapperTests
 public class StartZoneTests
 {
     // tile01 at x 0 to 9, tile02 at x 10 to 19, rows 0 to 9.
-    static TileMap Map()
+    internal static TileMap Map()
     {
-        var labels = new byte[20 * 10];
-        for (int y = 0; y < 10; y++) for (int x = 0; x < 20; x++) labels[y * 20 + x] = (byte)(x < 10 ? 1 : 2);
-        return new TileMap(20, 10, new[] { "tile01", "tile02" }, labels);
+        var labels = new LitLabels(20, 10);
+        for (int tile = 0; tile < 2; tile++)
+        {
+            int stride;
+            var frame = Frame.Make(20, 10, 0, out stride);
+            Frame.Fill(frame, stride, tile * 10, 0, 10, 10, 255);
+            labels.Add(LitRegion.Above(frame, 20, 10, stride, 128), tile + 1);
+        }
+        return new TileMap(new[] { "tile01", "tile02" }, labels);
     }
 
     static PositionSample At(double t, double x, bool found = true)
