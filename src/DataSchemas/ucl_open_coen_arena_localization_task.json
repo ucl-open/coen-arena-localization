@@ -1,0 +1,825 @@
+{
+  "$defs": {
+    "Curriculum": {
+      "description": "The Mouse Curriculum stage these values are, and the task file's only record of the stage: app-rig-control fills it at\nlaunch from the share's curriculum file (K:\\config\\curricula\\<repo>\\<task file stem>.conditions.yml), its stage's values written over the task\nfile's; empty in the repo's task files. Bonsai only records it.",
+      "properties": {
+        "id": {
+          "description": "The stage's id in the curriculum, fixed and hidden: never shown to the experimenter",
+          "minimum": 0,
+          "title": "Id",
+          "type": "integer"
+        },
+        "code": {
+          "description": "The stage's code in the curriculum, S then two digits then a capital letter (S03A)",
+          "pattern": "^S\\d{2}[A-Z]$",
+          "title": "Code",
+          "type": "string"
+        },
+        "version": {
+          "description": "The stage's version, 4 characters from abcdefghjkmnpqrstuvwxyz23456789 (k7f2)",
+          "pattern": "^[abcdefghjkmnpqrstuvwxyz23456789]{4}$",
+          "title": "Version",
+          "type": "string"
+        },
+        "path": {
+          "description": "The stage's path in the curriculum, one capital letter (A)",
+          "pattern": "^[A-Z]$",
+          "title": "Path",
+          "type": "string"
+        },
+        "label": {
+          "description": "The stage's name in the curriculum",
+          "title": "Label",
+          "type": "string"
+        },
+        "sha256": {
+          "description": "SHA-256 of the curriculum file's text the stage was read from",
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "code",
+        "version",
+        "path",
+        "label",
+        "sha256"
+      ],
+      "title": "Curriculum",
+      "type": "object"
+    },
+    "Penalty": {
+      "description": "What a penalised trial costs, by its kind (CoenRigs.Trials Penalties.For): incorrect (a wrong choice, a go/no-go\nfalse alarm, a probe's tails) or noResponse (a miss), each its own full values, nothing inherited. noResponse null:\nmisses are never penalised, and a task that penalises one refuses it at Go (check_misses). Which trials are penalised,\nand of which kind, is the task's.",
+      "properties": {
+        "incorrect": {
+          "$ref": "#/$defs/PenaltyCost",
+          "default": {
+            "timeoutSeconds": [
+              4.0
+            ],
+            "sound": {
+              "levelDbfs": [
+                -35.0
+              ]
+            },
+            "flash": {
+              "brightness": [
+                0.0
+              ],
+              "rateHz": [
+                10.0
+              ]
+            }
+          },
+          "description": "What a penalised wrong choice costs (a go/no-go false alarm, a probe's tails)",
+          "title": "Incorrect"
+        },
+        "noResponse": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PenaltyCost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": {
+            "timeoutSeconds": [
+              4.0
+            ],
+            "sound": {
+              "levelDbfs": [
+                -35.0
+              ]
+            },
+            "flash": {
+              "brightness": [
+                0.0
+              ],
+              "rateHz": [
+                10.0
+              ]
+            }
+          },
+          "description": "What a penalised miss costs; null: misses are never penalised (refused at Go by a task that penalises one)",
+          "title": "NoResponse"
+        }
+      },
+      "title": "Penalty",
+      "type": "object"
+    },
+    "PenaltyCost": {
+      "description": "What one kind of penalised outcome costs: its timeout (the trial log's penaltyTimeoutSeconds), the penalty sound and\nthe penalty flash (penaltyFlashBrightness).",
+      "properties": {
+        "timeoutSeconds": {
+          "default": [
+            4.0
+          ],
+          "description": "Timeout after the penalised outcome, in seconds; the next interval starts after it",
+          "items": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "TimeoutSeconds",
+          "type": "array"
+        },
+        "sound": {
+          "$ref": "#/$defs/PenaltySound",
+          "default": {
+            "levelDbfs": [
+              -35.0
+            ]
+          },
+          "description": "The penalty sound, with the timeout",
+          "title": "Sound"
+        },
+        "flash": {
+          "$ref": "#/$defs/PenaltyFlash",
+          "default": {
+            "brightness": [
+              0.0
+            ],
+            "rateHz": [
+              10.0
+            ]
+          },
+          "description": "The penalty flash, with the sound; off (brightness 0) by default",
+          "title": "Flash"
+        }
+      },
+      "title": "PenaltyCost",
+      "type": "object"
+    },
+    "PenaltyFlash": {
+      "description": "The penalty flash (CoenRigs.Blocks PlayPenaltyFlash, the same in every task with a projector): the whole projector\nfield at brightness of full white, flashing at rateHz from the outcome for the penalty sound's length, which must fit in\nthe kind's timeout (checked at Go against the sound file, CoenRigs.Trials PenaltyFlashRules, the same rules).",
+      "properties": {
+        "brightness": {
+          "default": [
+            0.0
+          ],
+          "description": "Brightness of the flash, 0 to 1 of the projector's full white after gamma correction (1: full white), over the whole field and everything drawn, a stimulus still on included; 0: no flash (as the sound's mute). Logged as penaltyFlashBrightness",
+          "items": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "Brightness",
+          "type": "array"
+        },
+        "rateHz": {
+          "default": [
+            10.0
+          ],
+          "description": "Flash rate in Hz: the field is white for the first half of each 1/rateHz cycle and the normal display the other half, from the outcome for the penalty sound's length (refused at Go when longer than timeoutSeconds); at most 120, half the projector's 240 Hz render loop",
+          "items": {
+            "exclusiveMinimum": 0,
+            "maximum": 120.0,
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "RateHz",
+          "type": "array"
+        }
+      },
+      "title": "PenaltyFlash",
+      "type": "object"
+    },
+    "PenaltySound": {
+      "description": "The lab's penalty sound (CoenRigs.Blocks PlayPenaltySound, the same in every task), on rig.yml's speakerArray.penaltySoundChannel alone,\nequalised for that speaker, at each penalised trial's levelDbfs.",
+      "properties": {
+        "levelDbfs": {
+          "default": [
+            -35.0
+          ],
+          "description": "The penalty sound's level in dBFS RMS: the RMS of the sound over its samples outside silent stretches (runs of exactly-zero samples at least 1 ms long), as the task gives it, before the speaker's equalisation, against full scale (a full-scale sine is -3); mute: no sound. The lab's default -35. The workflow stops at Go if any peak at the highest level a trial can draw would reach -1 dBFS after equalisation. Sounds overlapping on a speaker share its headroom: each buffer's peak is checked, not their mix",
+          "items": {
+            "oneOf": [
+              {
+                "maximum": -1.0,
+                "minimum": -120.0,
+                "type": "number"
+              },
+              {
+                "const": "mute",
+                "type": "string"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "LevelDbfs",
+          "type": "array"
+        }
+      },
+      "title": "PenaltySound",
+      "type": "object"
+    },
+    "RepeatOn": {
+      "description": "When a trial is repeated: never, noResponse (after noResponse) or notCorrect (after incorrect or noResponse).",
+      "enum": [
+        "never",
+        "noResponse",
+        "notCorrect"
+      ],
+      "title": "RepeatOn",
+      "type": "string"
+    },
+    "Repeats": {
+      "description": "Trial repetition policy, condition fields both: a trial is repeated after the outcome repeatOn names, at most maxRepeats times in a row.",
+      "properties": {
+        "maxRepeats": {
+          "default": 0,
+          "description": "Maximum number of consecutive repeats of the same trial; 0 exactly when repeatOn is never (x-rules)",
+          "minimum": 0,
+          "title": "MaxRepeats",
+          "type": "integer"
+        },
+        "repeatOn": {
+          "$ref": "#/$defs/RepeatOn",
+          "default": "never",
+          "description": "never (maxRepeats 0); noResponse: after noResponse; notCorrect: after incorrect or noResponse"
+        }
+      },
+      "title": "Repeats",
+      "type": "object"
+    },
+    "Reward": {
+      "description": "Reward delivery (the lab's reward block): the reward size and the large-reward trials, given at the target's valve.\nThe arena has no speakers, so the reward tone is mute.",
+      "properties": {
+        "sizeUl": {
+          "description": "Reward size, in microlitres, planned into valve pulses from the valve's calibration; at most 20, the most one reward may ask for",
+          "items": {
+            "exclusiveMinimum": 0,
+            "maximum": 20,
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "SizeUl",
+          "type": "array"
+        },
+        "largeMultiplier": {
+          "default": [
+            2.0
+          ],
+          "description": "Reward size multiplier on large-reward trials, above 1",
+          "items": {
+            "exclusiveMinimum": 1,
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "LargeMultiplier",
+          "type": "array"
+        },
+        "largeProbability": {
+          "default": [
+            0.0
+          ],
+          "description": "Probability that a trial is a large-reward trial; 0: none (the only off)",
+          "items": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "LargeProbability",
+          "type": "array"
+        },
+        "tone": {
+          "$ref": "#/$defs/RewardTone",
+          "default": {
+            "levelDbfs": [
+              "mute"
+            ]
+          },
+          "description": "The reward tone, with every reward",
+          "title": "Tone"
+        }
+      },
+      "required": [
+        "sizeUl"
+      ],
+      "title": "Reward",
+      "type": "object"
+    },
+    "RewardTone": {
+      "description": "A task's reward tone, played at each rewarded trial's levelDbfs (CoenRigs.Blocks PlayRewardTone): reward.tone.",
+      "properties": {
+        "levelDbfs": {
+          "default": [
+            "mute"
+          ],
+          "description": "The reward tone's level in dBFS RMS: the RMS of the sound over its samples outside silent stretches (runs of exactly-zero samples at least 1 ms long), as the task gives it, before the speaker's equalisation, against full scale (a full-scale sine is -3); mute: no sound. The lab's default mute. The workflow stops at Go if any peak at the highest level a trial can draw would reach -1 dBFS after equalisation. Sounds overlapping on a speaker share its headroom: each buffer's peak is checked, not their mix",
+          "items": {
+            "oneOf": [
+              {
+                "maximum": -1.0,
+                "minimum": -120.0,
+                "type": "number"
+              },
+              {
+                "const": "mute",
+                "type": "string"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "LevelDbfs",
+          "type": "array"
+        }
+      },
+      "title": "RewardTone",
+      "type": "object"
+    },
+    "StartZone": {
+      "description": "Where a trial starts: after the interval, the trial starts only once the overhead camera has found the mouse inside\ntile for dwellSeconds of Harp time without a break (StartZone in src/TaskLogic, the trial loop's start gate); a tile\nnull is no start zone, and the trial starts wherever the mouse is (a training stage's). Each a list one entry of which\neach trial draws, so a condition may set it.",
+      "properties": {
+        "tile": {
+          "default": [
+            "tile17"
+          ],
+          "description": "The tile the mouse must be in for the trial to start, by its name in rig.yml's ledArena.main.tiles (checked at Go); null: no start zone, the trial starts wherever the mouse is, and dwellSeconds is unused",
+          "items": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Tile",
+          "type": "array"
+        },
+        "dwellSeconds": {
+          "default": [
+            0.2
+          ],
+          "description": "How long the mouse must stay inside tile, found in every frame, before the trial starts, in seconds; 0 starts it on the first frame inside; at most 10 s; unused when tile is null",
+          "items": {
+            "maximum": 10,
+            "minimum": 0,
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "DwellSeconds",
+          "type": "array"
+        }
+      },
+      "title": "StartZone",
+      "type": "object"
+    },
+    "Stimulus": {
+      "description": "When the lit tile goes off (the lab's StimulusTiming): durationSeconds after onset, or responseToStimulusOffSeconds\nafter the response (the choice, or the response window's end on a miss), whichever comes first.",
+      "properties": {
+        "durationSeconds": {
+          "default": [
+            null
+          ],
+          "description": "The longest the stimulus lasts from its onset, in seconds; off before the next trial's stimulus can come (the soonest outcome plus the shortest penalty timeout, 0 where a reward can come, plus itiMinSeconds). Null: no cap, the stimulus ends only responseToStimulusOffSeconds after the response (both null is refused)",
+          "items": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "DurationSeconds",
+          "type": "array"
+        },
+        "responseToStimulusOffSeconds": {
+          "default": [
+            0.0
+          ],
+          "description": "From the response (the outcome; on a miss, the response window's end) to the stimulus off, in seconds, unless the duration ends it first: 0, off at the response; null, the response does not end it (it runs durationSeconds); at most the shortest penalty timeout (0 where a reward can come) plus itiMinSeconds",
+          "items": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "ResponseToStimulusOffSeconds",
+          "type": "array"
+        }
+      },
+      "title": "Stimulus",
+      "type": "object"
+    },
+    "Target": {
+      "description": "The spout a trial rewards, named as rig.yml's reward valves (left, right): set by every trial condition.",
+      "enum": [
+        "left",
+        "right"
+      ],
+      "title": "Target",
+      "type": "string"
+    },
+    "TrialCondition": {
+      "additionalProperties": false,
+      "description": "One kind of trial in the mix: its relative weight, its condition-level values (set) by dotted path and the lists it\npairs; its trialType is derived from its target (x-trial-types), never stored. Every task value is a list, one entry\npicked per trial.",
+      "properties": {
+        "weight": {
+          "description": "Relative draw weight: each new trial picks a condition with these as relative chances",
+          "maximum": 1000000,
+          "minimum": 0,
+          "title": "Weight",
+          "type": "integer"
+        },
+        "pairs": {
+          "description": "Groups of paths whose lists (the set's, else the task's) have equal length and share one picked index per trial. Unpaired lists are picked independently",
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Pairs",
+          "type": "array"
+        },
+        "set": {
+          "additionalProperties": true,
+          "description": "Condition-level values by dotted path, any field but x-experiment-fields'; the rest are the task's",
+          "title": "Set",
+          "type": "object"
+        }
+      },
+      "required": [
+        "weight"
+      ],
+      "title": "TrialCondition",
+      "type": "object"
+    },
+    "TrialStructure": {
+      "description": "Timing of each trial, every wait on the Harp clock. The interval (the lab's Iti block) runs from the last trial's\noutcome (plus its timeout when penalised) to this trial's stimulus; the lick quiet wait (the lab's LickQuietWait) and\nthe start zone (startZone: the mouse in its tile for its dwell) can only lengthen it, and the time they hold it is the\ntrial log's quietWaitSeconds. A lick first counts stimulusToResponseWindowSeconds after stimulus onset, where the\nresponse window (the lab's ResponseWindow block) opens; the first lick in it is the choice and ends the trial, else\nthe trial is noResponse at the window's end. responseWindowSeconds must be given: no limit is refused.",
+      "properties": {
+        "lickQuietSeconds": {
+          "default": [
+            0.0
+          ],
+          "description": "Quiet wait: a trial's start needs this long with every spout released, in seconds, counted from the interval's start and restarted by every touch and release; a held contact (a paw or chin on a spout) holds the trial's start until released, so licks for the last reward cannot carry into the next trial; 0: off; at most 10 s. It lengthens the interval only when the mouse licks late in it (quietWaitSeconds)",
+          "items": {
+            "maximum": 10,
+            "minimum": 0,
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "LickQuietSeconds",
+          "type": "array"
+        },
+        "responseWindowSeconds": {
+          "default": [
+            null
+          ],
+          "description": "The response window, in seconds from when a lick first counts (the task says when); with no response by its end the trial is noResponse. Null or left out: no limit (a task may refuse it)",
+          "items": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "ResponseWindowSeconds",
+          "type": "array"
+        },
+        "itiMinSeconds": {
+          "description": "Lower bound of the inter-trial interval, drawn uniformly for every trial, in seconds; the quiet waits can only lengthen it (quietWaitSeconds)",
+          "items": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "ItiMinSeconds",
+          "type": "array"
+        },
+        "itiMaxSeconds": {
+          "description": "Upper bound of the inter-trial interval, in seconds; at least itiMinSeconds",
+          "items": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "ItiMaxSeconds",
+          "type": "array"
+        },
+        "stimulusToResponseWindowSeconds": {
+          "default": [
+            0.0
+          ],
+          "description": "From stimulus onset to the response window opening, in seconds; responseWindowSeconds runs from that opening, and licks before it are not counted",
+          "items": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "StimulusToResponseWindowSeconds",
+          "type": "array"
+        }
+      },
+      "required": [
+        "itiMinSeconds",
+        "itiMaxSeconds"
+      ],
+      "title": "TrialStructure",
+      "type": "object"
+    },
+    "UclOpenCoenArenaLocalizationTaskLogic": {
+      "description": "Task logic definition for the coen-arena-localization experiment.",
+      "properties": {
+        "taskParameters": {
+          "$ref": "#/$defs/UclOpenCoenArenaLocalizationTaskParameters",
+          "description": "Parameters of the task logic",
+          "title": "TaskParameters"
+        },
+        "version": {
+          "const": "0.0.0-rc1",
+          "default": "0.0.0-rc1",
+          "title": "Version",
+          "type": "string"
+        },
+        "name": {
+          "const": "UclOpenCoenArenaLocalization",
+          "default": "UclOpenCoenArenaLocalization",
+          "description": "Name of the task logic",
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "taskParameters"
+      ],
+      "title": "UclOpenCoenArenaLocalizationTaskLogic",
+      "type": "object"
+    },
+    "UclOpenCoenArenaLocalizationTaskParameters": {
+      "description": "Task parameters for the arena localization task: one floor tile lights, and the mouse answers at the target spout.",
+      "properties": {
+        "rngSeed": {
+          "default": null,
+          "description": "Seed of the random number generator for these task parameters",
+          "title": "RngSeed",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "curriculum": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Curriculum"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The Mouse Curriculum stage these values are, the only record of the stage, filled by app-rig-control at launch; empty or malformed stops the workflow at Go",
+          "title": "Curriculum"
+        },
+        "trialConditions": {
+          "description": "The trial mix: each new trial picks one condition at random with the weights as relative chances, independently of every other trial (repeats copy the trial they repeat), then draws as the task's values with the condition's set over them. One whole value: a curriculum stage's conditions replace it; the trialConditionId column is its 0-based index",
+          "items": {
+            "$ref": "#/$defs/TrialCondition"
+          },
+          "minItems": 1,
+          "title": "TrialConditions",
+          "type": "array",
+          "x-whole": true
+        },
+        "trialStructure": {
+          "$ref": "#/$defs/TrialStructure",
+          "description": "Timing of each trial"
+        },
+        "visualStimulus": {
+          "$ref": "#/$defs/VisualStimulus",
+          "description": "The lit tile"
+        },
+        "reward": {
+          "$ref": "#/$defs/Reward",
+          "description": "Reward delivery"
+        },
+        "autoRewardProbability": {
+          "default": [
+            0.0
+          ],
+          "description": "Probability that a trial is an auto-reward trial (logged as autoReward; the lab's AutoReward block): its miss is rewarded at the target's spout (outcome auto) instead of penalised, and is never repeated; a lick at either spout keeps its outcome; 0: never, 1: every trial",
+          "items": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "AutoRewardProbability",
+          "type": "array"
+        },
+        "penalty": {
+          "$ref": "#/$defs/Penalty",
+          "description": "What a penalised trial costs, by its kind (coen_rigs.core.task Penalty): penalty.incorrect after a lick at the other spout, penalty.noResponse after a miss (a miss on an auto-reward trial is rewarded instead, so with autoRewardProbability 1 it may be null). The arena has no speakers and no projector: each sound is mute and each flash 0"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The spout a trial rewards, left or right, set by every trial condition and never by the task",
+          "title": "Target"
+        },
+        "startZone": {
+          "$ref": "#/$defs/StartZone",
+          "description": "Where the mouse must wait for the trial to start"
+        },
+        "stimulus": {
+          "$ref": "#/$defs/Stimulus",
+          "description": "When the lit tile goes off"
+        },
+        "repeats": {
+          "$ref": "#/$defs/Repeats",
+          "description": "Trial repetition policy"
+        }
+      },
+      "required": [
+        "trialConditions",
+        "trialStructure",
+        "visualStimulus",
+        "reward",
+        "penalty",
+        "startZone",
+        "stimulus",
+        "repeats"
+      ],
+      "title": "UclOpenCoenArenaLocalizationTaskParameters",
+      "type": "object",
+      "x-experiment-fields": [
+        "rngSeed",
+        "curriculum",
+        "trialConditions"
+      ],
+      "x-max-combinations": 1024,
+      "x-required-conditions": [],
+      "x-rules": [
+        {
+          "if": {
+            "properties": {
+              "repeats.maxRepeats": {
+                "const": 0
+              }
+            },
+            "required": [
+              "repeats.maxRepeats"
+            ]
+          },
+          "message": "repeats.maxRepeats 0 needs repeats.repeatOn never",
+          "then": {
+            "properties": {
+              "repeats.repeatOn": {
+                "const": "never"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "repeats.repeatOn": {
+                "const": "never"
+              }
+            },
+            "required": [
+              "repeats.repeatOn"
+            ]
+          },
+          "message": "repeats.repeatOn never needs repeats.maxRepeats 0",
+          "then": {
+            "properties": {
+              "repeats.maxRepeats": {
+                "const": 0
+              }
+            }
+          }
+        }
+      ],
+      "x-trial-types": [
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "items": {
+                  "const": "left"
+                }
+              }
+            },
+            "required": [
+              "target"
+            ]
+          },
+          "trialType": "left"
+        },
+        {
+          "trialType": "right"
+        }
+      ]
+    },
+    "VisualStimulus": {
+      "description": "The lit tile: which tile, its colour and its brightness, each a list one entry of which each trial draws. The LED\narena shows red, green and blue, each scaled by brightness and rounded (the trial log's stimulusRed, stimulusGreen and\nstimulusBlue).",
+      "properties": {
+        "tile": {
+          "default": [
+            "tile02"
+          ],
+          "description": "The floor tile lit at the stimulus, by its name in rig.yml's ledArena.main.tiles (checked at Go). Every trial condition sets its own with its target (a cue: it need not be the spout's tile), so the task's is a fallback no trial draws",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Tile",
+          "type": "array"
+        },
+        "red": {
+          "default": [
+            255
+          ],
+          "description": "Red of the tile's colour, 0 to 255, before brightness",
+          "items": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "minItems": 1,
+          "title": "Red",
+          "type": "array"
+        },
+        "green": {
+          "default": [
+            255
+          ],
+          "description": "Green of the tile's colour, 0 to 255, before brightness",
+          "items": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "minItems": 1,
+          "title": "Green",
+          "type": "array"
+        },
+        "blue": {
+          "default": [
+            255
+          ],
+          "description": "Blue of the tile's colour, 0 to 255, before brightness",
+          "items": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "minItems": 1,
+          "title": "Blue",
+          "type": "array"
+        },
+        "brightness": {
+          "default": [
+            1.0
+          ],
+          "description": "Scales red, green and blue, 0 to 1; each is rounded to a whole number after scaling",
+          "items": {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          "minItems": 1,
+          "title": "Brightness",
+          "type": "array"
+        }
+      },
+      "title": "VisualStimulus",
+      "type": "object"
+    }
+  },
+  "$ref": "#/$defs/UclOpenCoenArenaLocalizationTaskLogic",
+  "title": "RootModel[UclOpenCoenArenaLocalizationTaskLogic]"
+}

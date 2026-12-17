@@ -5,7 +5,7 @@ Set-Location (Split-Path -Parent $scriptDirectory)
 Write-Output "Initializing and updating submodules..."
 &git submodule update --init --recursive
 
-Write-Output "Creating a Python  environment..."
+Write-Output "Creating a Python environment..."
 
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     throw "The 'uv' command was not found. See https://docs.astral.sh/uv/getting-started/installation/ for instructions."
@@ -15,24 +15,8 @@ if (Test-Path -Path ./.venv) {
     Remove-Item ./.venv -Recurse -Force
 }
 &uv venv
+if ($LASTEXITCODE -ne 0) { Write-Error "uv venv failed (exit code $LASTEXITCODE)."; exit 1 }
 .\.venv\Scripts\Activate.ps1
 Write-Output "Synchronizing environment..."
-&uv sync 
-
-Write-Output "Creating a Bonsai environment and installing packages..."
-if (Test-Path -Path "bonsai") {
-    Set-Location "bonsai"
-    .\setup.ps1
-} elseif (Test-Path -Path ".bonsai") {
-    Set-Location ".bonsai"
-    .\setup.ps1
-} else {
-    throw "Neither 'bonsai' nor '.bonsai' directory found."
-}
-Set-Location ..
-
-Write-Output "Creating bonsai extensions folder..."
-mkdir src\Extensions
-
-Write-Output "Creating sgen output folder"
-mkdir src\DataSchemas
+&uv sync --locked
+if ($LASTEXITCODE -ne 0) { Write-Error "uv sync --locked failed (exit code $LASTEXITCODE)."; exit 1 }

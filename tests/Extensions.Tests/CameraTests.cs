@@ -1,0 +1,580 @@
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Bonsai.Harp;
+using CoenRigs.Devices;
+using CoenRigs.Video;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reactive.Linq;
+using System.Reactive.Subjects;
+
+static class Frame
+{
+    /// <summary>A grey frame of width x height (stride width + 3, the padding at 77), every pixel <paramref name="background"/>.</summary>
+    public static byte[] Make(int width, int height, byte background, out int stride)
+    {
+        stride = width + 3;
+        var pixels = new byte[stride * height];
+        for (int i = 0; i < pixels.Length; i++) pixels[i] = (i % stride) >= width ? (byte)77 : background;
+        return pixels;
+    }
+
+    public static void Fill(byte[] pixels, int stride, int left, int top, int width, int height, byte value)
+    {
+        for (int y = top; y < top + height; y++) for (int x = left; x < left + width; x++) pixels[y * stride + x] = value;
+    }
+}
+
+[TestClass]
+public class MouseTrackerTests
+{
+    [TestMethod]
+    public void TheLargestDarkBlobIsTheMouseAtItsCentroid()
+    {
+        int stride;
+        var frame = Frame.Make(20, 10, 200, out stride);
+        Frame.Fill(frame, stride, 5, 4, 3, 2, 10);   // 6 pixels, centroid (6, 4.5)
+        Frame.Fill(frame, stride, 15, 0, 2, 2, 10);  // 4 pixels
+        var blob = BlobFinder.Largest(frame, 20, 10, stride, 50, true, 5);
+        Assert.IsTrue(blob.Found);
+        Assert.AreEqual(6.0, blob.X, 1e-9);
+        Assert.AreEqual(4.5, blob.Y, 1e-9);
+        Assert.AreEqual(6, blob.Area);
+        var small = BlobFinder.Largest(frame, 20, 10, stride, 50, true, 7);
+        Assert.IsFalse(small.Found, "the largest is under minAreaPixels");
+        Assert.IsTrue(double.IsNaN(small.X) && double.IsNaN(small.Y) && small.Area == 0);
+    }
+
+    [TestMethod]
+    public void ABrightMouseIsAboveTheThresholdAndDiagonalPixelsAreApart()
+    {
+        int stride;
+        var frame = Frame.Make(10, 10, 20, out stride);
+        Frame.Fill(frame, stride, 0, 0, 1, 1, 250);
+        Frame.Fill(frame, stride, 1, 1, 1, 1, 250);   // touches the first only at a corner: its own blob
+        Frame.Fill(frame, stride, 6, 6, 2, 1, 250);
+        var blob = BlobFinder.Largest(frame, 10, 10, stride, 128, false, 1);
+        Assert.AreEqual(2, blob.Area);
+        Assert.AreEqual(6.5, blob.X, 1e-9);
+        Assert.AreEqual(6.0, blob.Y, 1e-9);
+        Assert.AreEqual(100 - 4, BlobFinder.Largest(frame, 10, 10, stride, 128, true, 1).Area, "dark: the floor is one big blob");
+    }
+
+    [TestMethod]
+    public void TheTrackerRefusesUnsetSettingsAndSamplesAFrame()
+    {
+        var none = Observable.Empty<Timestamped<VideoDataFrame>>();
+        foreach (var setup in new Action<MouseTracker>[] { t => t.Threshold = -1, t => t.MouseIsDark = null, t => t.MinAreaPixels = 0 })
+        {
+            var tracker = new MouseTracker { Threshold = 50, MouseIsDark = true, MinAreaPixels = 5 };
+            setup(tracker);
+            var e = Assert.ThrowsException<InvalidOperationException>(() => tracker.Process(none).ToList().Wait());
+            StringAssert.Contains(e.Message, "rig.yml's ledArena tracking.");
+        }
+        var set = new MouseTracker { Threshold = 50, MouseIsDark = true, MinAreaPixels = 5 };
+        Assert.AreEqual(0, set.Process(none).ToList().Wait().Count);
+        Assert.IsNull(new MouseTracker().MouseIsDark, "unset by default");
+        Assert.AreEqual(-1, new MouseTracker().Threshold);
+        int stride;
+        var frame = Frame.Make(20, 10, 200, out stride);
+        Frame.Fill(frame, stride, 5, 4, 3, 2, 10);
+        var sample = set.Sample(frame, 20, 10, stride, 12.5, 42);
+        Assert.AreEqual(12.5, sample.HarpTime);
+        Assert.AreEqual(42L, sample.FrameId);
+        Assert.AreEqual(6.0, sample.XPixels, 1e-9);
+        Assert.AreEqual(6, sample.AreaPixels);
+        Assert.IsTrue(sample.Found);
+    }
+}
+
+[TestClass]
+public class TileMapperTests
+{
+    // Three tiles' places in a 30 x 10 frame; the frame shows the arena's last command, its tile at 250 on a floor of 10.
+    static readonly Dictionary<string, int[]> Places = new Dictionary<string, int[]>
+    {
+        { "tile01", new[] { 1, 1, 8, 8 } }, { "tile02", new[] { 11, 1, 8, 8 } }, { "tile03", new[] { 21, 2, 7, 7 } },
+    };
+
+    static List<TileMapStep> Run(TileMapping mapping, Dictionary<string, int[]> places, List<string> commands)
+    {
+        var steps = new List<TileMapStep>();
+        var shown = TileLight.Off;
+        for (int frames = 0; frames < 200 && !mapping.Done; frames++)
+        {
+            int stride;
+            var frame = Frame.Make(30, 10, 10, out stride);
+            int[] at;
+            if (!shown.IsOff && places.TryGetValue(shown.Tile, out at)) Frame.Fill(frame, stride, at[0], at[1], at[2], at[3], 250);
+            var step = mapping.Step(frame, 30, 10, stride);
+            steps.Add(step);
+            if (step.Light != null)
+            {
+                shown = step.Light;
+                commands.Add(shown.ToString());
+            }
+        }
+        return steps;
+    }
+
+    [TestMethod]
+    public void EachTileIsLitInTurnAndMapped()
+    {
+        var commands = new List<string>();
+        var steps = Run(new TileMapping(new[] { "tile01", "tile02", "tile03" }, 100, 2), Places, commands);
+        CollectionAssert.AreEqual(new[] { "off", "tile01 (255, 255, 255)", "off", "tile02 (255, 255, 255)", "off", "tile03 (255, 255, 255)", "off" }, commands);
+        Assert.AreEqual(1 + 7 * 2, steps.Count, "the first frame, then each command after SettleFrames frames, then the map");
+        var map = steps.Last().Map;
+        Assert.IsNotNull(map);
+        Assert.IsTrue(steps.Take(steps.Count - 1).All(s => s.Map == null));
+        Assert.IsTrue(map.Contains("tile02", 15, 5));
+        Assert.IsFalse(map.Contains("tile01", 15, 5));
+        Assert.IsFalse(map.Contains("tile02", 10, 5), "the gap between tiles");
+        Assert.IsFalse(map.Contains("tile02", double.NaN, 5));
+        Assert.IsFalse(map.Contains("tile02", -3, 5));
+        Assert.AreEqual("tile02", map.TileAt(15, 5));
+        Assert.AreEqual("tile03", map.TileAt(23.4, 4.6), "rounded to its pixel");
+        Assert.AreEqual("", map.TileAt(10, 5), "the gap between tiles: none");
+        Assert.AreEqual("", map.TileAt(double.NaN, 5));
+        Assert.AreEqual("", map.TileAt(31, 5), "outside the image");
+        var region = map.Region("tile03");
+        Assert.AreEqual(49, region.PixelCount);
+        Assert.AreEqual(24.0, region.CentroidX, 1e-9);
+        Assert.AreEqual(5.0, region.CentroidY, 1e-9);
+        Assert.AreEqual(21, region.Left);
+        Assert.AreEqual(27, region.Right);
+        Assert.AreEqual(2, region.Top);
+        Assert.AreEqual(8, region.Bottom);
+        var json = Newtonsoft.Json.Linq.JObject.Parse(map.Json());
+        Assert.AreEqual(30, (int)json["imageWidthPixels"]);
+        Assert.AreEqual("tile03", (string)json["tiles"][2]["tile"]);
+        Assert.AreEqual(49, (int)json["tiles"][2]["pixelCount"]);
+        Assert.AreEqual(27, (int)json["tiles"][2]["boundingBox"]["right"]);
+        Assert.ThrowsException<ArgumentException>(() => map.Contains("tile04", 1, 1));
+    }
+
+    [TestMethod]
+    public void ATileThatLightsNothingOrAnotherTilesPixelsStopsTheMapping()
+    {
+        var dark = new Dictionary<string, int[]>(Places);
+        dark.Remove("tile03");
+        var e = Assert.ThrowsException<InvalidOperationException>(() => Run(new TileMapping(new[] { "tile01", "tile02", "tile03" }, 100, 2), dark, new List<string>()));
+        StringAssert.Contains(e.Message, "tile03 lights no pixel");
+        var overlapping = new Dictionary<string, int[]>(Places);
+        overlapping["tile02"] = new[] { 6, 1, 8, 8 };
+        e = Assert.ThrowsException<InvalidOperationException>(() => Run(new TileMapping(new[] { "tile01", "tile02", "tile03" }, 100, 2), overlapping, new List<string>()));
+        StringAssert.Contains(e.Message, "tile02 lights pixels tile01 already took");
+    }
+
+    [TestMethod]
+    public void TwoTilesSwappedInRigYmlStopTheMappingNamingThemAndTheFitIsLogged()
+    {
+        // A 3 x 3 arena, tiles 10 pixels apart, the camera 2 pixels to the cm: rig.yml's centres 5 cm apart.
+        var paint = new Dictionary<string, Action<byte[], int>>();
+        var centres = new Dictionary<string, double[]>();
+        for (int i = 0; i < 9; i++)
+        {
+            int left = 2 + 10 * (i % 3), top = 2 + 10 * (i / 3);
+            var name = string.Format("tile{0:00}", i + 1);
+            paint.Add(name, (f, s) => Frame.Fill(f, s, left, top, 6, 6, 250));
+            centres.Add(name, new[] { (left + 2.5) / 2, 20 - (top + 2.5) / 2 });
+        }
+        var map = MapWith(34, 34, paint, centres);
+        Assert.AreEqual(0, map.Coordinates.RmsErrorCm, 1e-9);
+        var json = Newtonsoft.Json.Linq.JObject.Parse(map.Json());
+        Assert.AreEqual(0, (double)json["fitRmsErrorCm"], 1e-9);
+        Assert.AreEqual(2.5, (double)json["fitMaxErrorAllowedCm"], 1e-9, "half the 5 cm pitch");
+        Assert.AreEqual(0, (double)json["tiles"][4]["fitErrorCm"], 1e-9);
+        Assert.AreEqual(0, (double)json["cameraRotationDeg"], 1e-9);
+        Assert.IsFalse((bool)json["mirrored"]);
+        // tile05 and tile06 swapped in rig.yml: each maps cleanly, but sits a pitch from its centre.
+        var swapped = new Dictionary<string, double[]>(centres);
+        swapped["tile05"] = centres["tile06"];
+        swapped["tile06"] = centres["tile05"];
+        var e = Assert.ThrowsException<InvalidOperationException>(() => MapWith(34, 34, paint, swapped));
+        StringAssert.Contains(e.Message, "TileMapper: the tile map does not match rig.yml's ledArena.main tile centres");
+        StringAssert.Matches(e.Message, new System.Text.RegularExpressions.Regex(@"tile0[56] is \d\.\d cm, tile0[56] is \d\.\d cm from where the camera's fit puts them, more than 2\.5 cm"));
+        StringAssert.Contains(e.Message, "Run the arena preflight, whose tile check names swapped tiles");
+    }
+
+    // The map of tiles lit in the dictionary's order on a width x height floor of 10, each lit tile drawn by its painter at 250.
+    static TileMap MapWith(int width, int height, Dictionary<string, Action<byte[], int>> paint, IDictionary<string, double[]> centresCm = null, Action<byte[], int> always = null)
+    {
+        var mapping = new TileMapping(paint.Keys.ToList(), 100, 1, centresCm);
+        var shown = TileLight.Off;
+        for (int frames = 0; frames < 1000; frames++)
+        {
+            int stride;
+            var frame = Frame.Make(width, height, 10, out stride);
+            if (always != null) always(frame, stride);
+            if (!shown.IsOff) paint[shown.Tile](frame, stride);
+            var step = mapping.Step(frame, width, height, stride);
+            if (step.Map != null) return step.Map;
+            if (step.Light != null) shown = step.Light;
+        }
+        Assert.Fail("the mapping never finished");
+        return null;
+    }
+
+    [TestMethod]
+    public void ATilesZoneIsItsLitPixelsHullSoLedGapsAndAMouseDoNotHoleIt()
+    {
+        var map = MapWith(116, 40, new Dictionary<string, Action<byte[], int>>
+        {
+            // LEDs with dark gaps between them: interior rows and columns every 5 pixels unlit.
+            { "tile01", (f, s) => { Frame.Fill(f, s, 2, 2, 30, 30, 250); for (int k = 7; k < 32; k += 5) { Frame.Fill(f, s, k, 3, 1, 28, 10); Frame.Fill(f, s, 3, k, 28, 1, 10); } } },
+            // A mouse sitting on the tile while it was mapped: a dark ellipse in its middle.
+            { "tile02", (f, s) => { Frame.Fill(f, s, 40, 2, 30, 30, 250); for (int y = 0; y < 40; y++) for (int x = 0; x < 116; x++) if ((x - 55) * (x - 55) / 64.0 + (y - 17) * (y - 17) / 16.0 <= 1) f[y * s + x] = 10; } },
+            // A camera turned 45 degrees: the tile is a diamond (685 pixels, over 70% of the others' 900).
+            { "tile03", (f, s) => { for (int y = 0; y < 40; y++) for (int x = 0; x < 116; x++) if (Math.Abs(x - 96) + Math.Abs(y - 19) <= 18) f[y * s + x] = 250; } },
+        });
+        Assert.AreEqual("tile01", map.TileAt(12, 12), "an LED gap");
+        Assert.AreEqual("tile01", map.TileAt(7, 20));
+        Assert.AreEqual(900, map.Region("tile01").ZonePixelCount);
+        Assert.IsTrue(map.Region("tile01").PixelCount < 800, "the lit pixels are fewer: " + map.Region("tile01").PixelCount);
+        Assert.IsTrue(map.Contains("tile02", 55, 17), "where the mouse sat");
+        Assert.AreEqual(900, map.Region("tile02").ZonePixelCount);
+        Assert.AreEqual("", map.TileAt(36, 17), "the floor between tiles is no tile's");
+        Assert.AreEqual("tile03", map.TileAt(96, 19));
+        Assert.AreEqual("", map.TileAt(110, 32), "a turned tile's zone has no bounding box corners");
+        Assert.AreEqual(map.Region("tile03").PixelCount, map.Region("tile03").ZonePixelCount, "a convex tile's zone is its lit pixels");
+        Assert.AreEqual(900, (int)Newtonsoft.Json.Linq.JObject.Parse(map.Json())["tiles"][1]["zonePixelCount"]);
+    }
+
+    [TestMethod]
+    public void AnUnlitPixelInTwoZonesGoesToTheNearerLitCentroidAndALitOneStaysItsTiles()
+    {
+        var map = MapWith(40, 20, new Dictionary<string, Action<byte[], int>>
+        {
+            // tile01 with a notch in its right side, unlit, which its hull fills.
+            { "tile01", (f, s) => { Frame.Fill(f, s, 0, 6, 20, 8, 250); Frame.Fill(f, s, 15, 7, 5, 6, 10); } },
+            // tile02 reaching into that notch, one LED dark at (19, 9).
+            { "tile02", (f, s) => { Frame.Fill(f, s, 16, 7, 20, 6, 250); Frame.Fill(f, s, 19, 9, 1, 1, 10); } },
+        });
+        Assert.AreEqual("tile01", map.TileAt(15, 9), "in tile01's hull alone");
+        Assert.AreEqual("tile02", map.TileAt(17, 9), "lit by tile02, inside tile01's hull");
+        Assert.AreEqual("tile02", map.TileAt(19, 9), "unlit in both hulls, nearer tile02's lit centroid (25.6) than tile01's (7.8)");
+    }
+
+    [TestMethod]
+    public void ASteadyBrightSpotIsNoTilesPixel()
+    {
+        // A reflection bright in every frame, inside tile02: bright in the all-off frame before each tile, so neither takes it.
+        var map = MapWith(62, 30, new Dictionary<string, Action<byte[], int>>
+        {
+            { "tile01", (f, s) => Frame.Fill(f, s, 0, 0, 30, 30, 250) },
+            { "tile02", (f, s) => Frame.Fill(f, s, 32, 0, 30, 30, 250) },
+        }, null, (f, s) => Frame.Fill(f, s, 45, 14, 3, 3, 250));
+        Assert.AreEqual(900, map.Region("tile01").ZonePixelCount, "tile01's zone does not stretch to the spot");
+        Assert.AreEqual(891, map.Region("tile02").PixelCount, "the spot is not lit by tile02");
+        Assert.AreEqual("tile02", map.TileAt(46, 15), "the spot is inside tile02's zone");
+        Assert.AreEqual("", map.TileAt(31, 15));
+    }
+
+    [TestMethod]
+    public void AOnePixelSharedBorderMapsAndARealOverlapIsRefused()
+    {
+        Func<int, Dictionary<string, Action<byte[], int>>> tiles = second => new Dictionary<string, Action<byte[], int>>
+        {
+            { "tile01", (f, s) => Frame.Fill(f, s, 0, 0, 30, 30, 250) },
+            { "tile02", (f, s) => Frame.Fill(f, s, second, 0, 30, 30, 250) },
+        };
+        var map = MapWith(60, 30, tiles(29));
+        Assert.AreEqual("tile01", map.TileAt(29, 10), "the shared column stays the first tile's");
+        Assert.AreEqual("tile02", map.TileAt(30, 10));
+        Assert.AreEqual(870, map.Region("tile02").ZonePixelCount);
+        var e = Assert.ThrowsException<InvalidOperationException>(() => MapWith(60, 30, tiles(24)));
+        StringAssert.Contains(e.Message, "tile02 lights pixels tile01 already took (180 of its 900, more than the 5% a shared border may)");
+    }
+
+    [TestMethod]
+    public void APatchAcrossATilesEdgeShrinksItsZoneAndStopsTheMapping()
+    {
+        // Three tiles 30 pixels square; a patch bright with every tile off covers tile02's right half and the gap past it.
+        Func<Action<byte[], int>, Dictionary<string, Action<byte[], int>>> tiles = third => new Dictionary<string, Action<byte[], int>>
+        {
+            { "tile01", (f, s) => Frame.Fill(f, s, 0, 0, 30, 30, 250) },
+            { "tile02", (f, s) => Frame.Fill(f, s, 32, 0, 30, 30, 250) },
+            { "tile03", third },
+        };
+        Action<byte[], int> square = (f, s) => Frame.Fill(f, s, 64, 0, 30, 30, 250);
+        var e = Assert.ThrowsException<InvalidOperationException>(() => MapWith(96, 30, tiles(square), null, (f, s) => Frame.Fill(f, s, 47, 0, 17, 30, 250)));
+        StringAssert.Contains(e.Message, "TileMapper: tile02 (450 zone pixels) is under 70% of the median tile's zone (900 pixels)");
+        // Slightly unequal tiles (900, 870 with a one-pixel patch on its edge, and 784 zone pixels) map.
+        var map = MapWith(96, 30, tiles((f, s) => Frame.Fill(f, s, 65, 1, 28, 28, 250)), null, (f, s) => Frame.Fill(f, s, 32, 0, 1, 30, 250));
+        Assert.AreEqual(784, map.Region("tile03").ZonePixelCount);
+    }
+
+    [TestMethod]
+    public void TheMapperRefusesUnsetSettingsAndMapsTheRigsTiles()
+    {
+        var none = Observable.Empty<Timestamped<VideoDataFrame>>();
+        var e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", SettleFrames = 2 }.Process(none).ToList().Wait());
+        StringAssert.Contains(e.Message, "Threshold is unset");
+        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", Threshold = 100 }.Process(none).ToList().Wait());
+        StringAssert.Contains(e.Message, "SettleFrames is unset");
+        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = " , ", Threshold = 100, SettleFrames = 2 }.Process(none).ToList().Wait());
+        StringAssert.Contains(e.Message, "Tiles is unset: map it from rig.yml's ledArena tiles");
+        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", Threshold = 100, SettleFrames = 2 }.Process(none).ToList().Wait());
+        StringAssert.Contains(e.Message, "TileCentres is unset");
+        Assert.AreEqual(0, new TileMapper { Tiles = "tile01", Threshold = 100, SettleFrames = 2, TileCentres = "tile01:0:0" }.Process(none).ToList().Wait().Count);
+        // Whatever rig.yml names its tiles, in its order: 30 of them here, none of the old tile01 to tile25 pattern.
+        var names = Enumerable.Range(0, 30).Select(i => "floor-" + (char)('a' + i % 26) + i).ToArray();
+        var commands = new List<string>();
+        var pixels = names.Select((t, i) => new { t, i }).ToDictionary(x => x.t, x => new[] { x.i % 15 * 2, x.i / 15 * 2, 1, 1 });
+        var centres = new ArenaLayout(string.Join(",", names), "left", pixels.ToDictionary(p => p.Key, p => new double[] { p.Value[0], p.Value[1] })).CentreList;
+        var map = Run(new TileMapper { Tiles = string.Join(", ", names), Threshold = 100, SettleFrames = 1, TileCentres = centres }.Create(), pixels, commands).Last().Map;
+        Assert.AreEqual(0, map.Coordinates.RmsErrorCm, 1e-9, "fitted to the centres TileCentres gives");
+        CollectionAssert.AreEqual(names, map.Tiles.ToArray());
+        Assert.IsTrue(commands.Contains(names[29] + " (255, 255, 255)") && commands.Contains(names[0] + " (255, 255, 255)"));
+        Assert.ThrowsException<ArgumentException>(() => new TileMapping(new[] { "tile01", "tile01" }, 100, 1));
+        Assert.ThrowsException<ArgumentException>(() => new TileMapping(new[] { "tile01", "" }, 100, 1));
+    }
+
+    [TestMethod]
+    public void TheArenasNamesAndFramesComeFromItsRigEntry()
+    {
+        var arena = new CoenRigs.Rigs.LedArena
+        {
+            LedCount = 6,
+            Tiles = new Dictionary<string, CoenRigs.Rigs.LedTile>
+            {
+                { "north", new CoenRigs.Rigs.LedTile { FirstLed = 0, LedCount = 2, XCm = 10, YCm = 30 } },
+                { "south", new CoenRigs.Rigs.LedTile { FirstLed = 2, LedCount = 4, XCm = 10, YCm = 5 } },
+            },
+            SpoutTiles = new Dictionary<string, string> { { "left", "north" }, { "right", "south" } },
+        };
+        var layout = new ArenaNames().Process(Observable.Return(new CoenRigs.Core.NamedDevice<CoenRigs.Rigs.LedArena>("LedArena-Main", arena))).Wait();
+        Assert.AreEqual("north,south", layout.TileList);
+        Assert.AreEqual("left,right", layout.SpoutValveList);
+        CollectionAssert.AreEqual(new[] { 10.0, 5.0 }, layout.CentresCm["south"], "each tile's centre, rig.yml's xCm and yCm");
+        var frame = ArenaFrame.Frame(new TileLight("south", 10, 20, 30), arena);
+        CollectionAssert.AreEqual(new[] { false, false, true, true, true, true }, frame.On.ToArray());
+        Assert.AreEqual(20, frame.Green);
+        Assert.IsFalse(ArenaFrame.Frame(TileLight.Off, arena).On.Any(on => on), "off: every LED off");
+        Assert.ThrowsException<ArgumentException>(() => ArenaFrame.Frame(new TileLight("east", 1, 1, 1), arena));
+        arena.SpoutTiles = null;
+        StringAssert.Contains(Assert.ThrowsException<InvalidOperationException>(() => ArenaNames.Layout(arena)).Message, "spoutTiles");
+    }
+}
+
+[TestClass]
+public class StartZoneTests
+{
+    // tile01 at x 0 to 9, tile02 at x 10 to 19, rows 0 to 9.
+    internal static TileMap Map()
+    {
+        var labels = new LitLabels(20, 10);
+        for (int tile = 0; tile < 2; tile++)
+        {
+            int stride;
+            var frame = Frame.Make(20, 10, 0, out stride);
+            Frame.Fill(frame, stride, tile * 10, 0, 10, 10, 255);
+            labels.Add(LitRegion.Above(frame, 20, 10, stride, 128), tile + 1);
+        }
+        return new TileMap(new[] { "tile01", "tile02" }, labels);
+    }
+
+    static PositionSample At(double t, double x, bool found = true)
+    {
+        return new PositionSample(t, (long)(t * 100), found ? x : double.NaN, found ? 5 : double.NaN, found ? 50 : 0, found);
+    }
+
+    [TestMethod]
+    public void TheGateOpensAfterTheDwellAndClosesOnLeavingOrLosingTheMouse()
+    {
+        var gate = new StartZoneGate();
+        var map = Map();
+        var zone = new StartZoneSpec("tile02", 0.2);
+        Assert.IsFalse(gate.Update(At(0.0, 5), map, zone), "outside");
+        Assert.IsFalse(gate.Update(At(0.1, 15), map, zone), "inside from 0.1");
+        Assert.IsFalse(gate.Update(At(0.2, 15), map, zone));
+        Assert.IsTrue(gate.Update(At(0.3, 15), map, zone), "0.2 s inside");
+        Assert.IsTrue(gate.Update(At(0.4, 16), map, zone));
+        Assert.IsFalse(gate.Update(At(0.5, 15, false), map, zone), "lost");
+        Assert.IsFalse(gate.Update(At(0.6, 15), map, zone), "the dwell starts again");
+        Assert.IsTrue(gate.Update(At(0.8, 15), map, zone));
+        Assert.IsFalse(gate.Update(At(0.9, 15), map, new StartZoneSpec("tile02", 0.5)), "a new trial's start zone starts the dwell again");
+        Assert.IsTrue(gate.Update(At(1.4, 15), map, new StartZoneSpec("tile02", 0.5)));
+        Assert.IsFalse(gate.Update(At(1.5, 15), null, zone), "no map");
+        Assert.IsFalse(gate.Update(At(1.6, 15), map, null), "no trial yet");
+        Assert.IsTrue(new StartZoneGate().Update(At(2.0, 3), map, new StartZoneSpec("tile01", 0)), "dwell 0 opens on the first frame inside");
+    }
+
+    [TestMethod]
+    public void TheOperatorLogsEveryFrameAndTheGateOnlyItsChanges()
+    {
+        var positions = new Subject<PositionSample>();
+        var map = new BehaviorSubject<TileMap>(Map());
+        var rules = Fixture.Rules(Fixture.Text(@"tile: \[tile17\]", "tile: [tile02]"));
+        rules.Draw(null);
+        var rows = new List<Timestamped<PositionRow>>();
+        var gate = new List<bool>();
+        var ruled = new BehaviorSubject<TrialRules>(rules);
+        var published = new StartZone().Process(positions, map, ruled).Publish();
+        published.Subscribe(rows.Add);
+        new StartGate().Process(published, ruled).Subscribe(gate.Add);
+        published.Connect();
+        foreach (var sample in new[] { At(0, 5), At(0.1, 15), At(0.2, 15), At(0.3, 15), At(0.4, 15), At(0.5, 5) }) positions.OnNext(sample);
+        Assert.AreEqual(6, rows.Count);
+        CollectionAssert.AreEqual(new[] { false, false, false, true, true, false }, rows.Select(r => r.Value.inStartZone).ToArray());
+        Assert.AreEqual(0.3, rows[3].Seconds);
+        Assert.AreEqual(30L, rows[3].Value.frameId);
+        Assert.AreEqual(15.0, rows[3].Value.xPixels);
+        CollectionAssert.AreEqual(new[] { false, true, false }, gate.ToArray(), "false at once, then each change");
+    }
+
+    [TestMethod]
+    public void WithNoStartZoneTheGateIsOpenWhereverTheMouseIsAndItIsInNoStartZone()
+    {
+        // A condition with startZone.tile null: its trials start wherever the mouse is, found or not, and no frame is inStartZone.
+        var rules = Fixture.Rules(Fixture.Text(@"set: \{ target: left, ", "set: { target: left, startZone.tile: [null], ", @"tile: \[tile17\]", "tile: [tile02]"));
+        Trial trial;
+        do trial = rules.Draw(null); while (trial.target != TargetWords.Left);
+        Assert.IsTrue(rules.CurrentStartZone.IsOff);
+        Assert.IsFalse(new StartZoneGate().Update(At(0.0, 15), Map(), rules.CurrentStartZone), "in no start zone");
+        var positions = new Subject<PositionSample>();
+        var ruled = new BehaviorSubject<TrialRules>(rules);
+        var rows = new List<Timestamped<PositionRow>>();
+        var gate = new List<bool>();
+        var published = new StartZone().Process(positions, new BehaviorSubject<TileMap>(Map()), ruled).Publish();
+        published.Subscribe(rows.Add);
+        new StartGate().Process(published, ruled).Subscribe(gate.Add);
+        published.Connect();
+        foreach (var sample in new[] { At(0, 5), At(0.1, 15, false), At(0.2, 15) }) positions.OnNext(sample);
+        Assert.IsTrue(rows.All(r => !r.Value.inStartZone));
+        CollectionAssert.AreEqual(new[] { false, true }, gate.ToArray(), "open from the first frame");
+        // The next trial with the task's start tile closes it again until the mouse dwells there.
+        do trial = rules.Draw(null); while (trial.target != TargetWords.Right);
+        positions.OnNext(At(0.3, 15));
+        CollectionAssert.AreEqual(new[] { false, true, false }, gate.ToArray());
+    }
+}
+
+[TestClass]
+public class LivePositionTests
+{
+    // The mapper's three tiles (TileMapperTests.Places), centroids (4.5, 4.5), (14.5, 4.5), (24, 5).
+    static TileMap Mapped()
+    {
+        var labels = new LitLabels(30, 10);
+        var places = new[] { new[] { 1, 1, 8, 8 }, new[] { 11, 1, 8, 8 }, new[] { 21, 2, 7, 7 } };
+        for (int i = 0; i < places.Length; i++)
+        {
+            int stride;
+            var frame = Frame.Make(30, 10, 10, out stride);
+            Frame.Fill(frame, stride, places[i][0], places[i][1], places[i][2], places[i][3], 250);
+            labels.Add(LitRegion.Above(frame, 30, 10, stride, 100), i + 1);
+        }
+        return new TileMap(new[] { "tile01", "tile02", "tile03" }, labels);
+    }
+
+    // A camera 2 px to the cm, its image's y running down from the arena's top at 40 cm, its left at 3 cm.
+    static double[] Cm(double x, double y)
+    {
+        return new[] { 3 + x / 2, 40 - y / 2 };
+    }
+
+    static Dictionary<string, double[]> Centres(TileMap map)
+    {
+        return map.Tiles.ToDictionary(t => t, t => Cm(map.Region(t).CentroidX, map.Region(t).CentroidY));
+    }
+
+    [TestMethod]
+    public void TheFitTurnsTheCamerasPixelsIntoArenaCm()
+    {
+        var map = Mapped();
+        var fit = ArenaCoordinates.Fit(map, Centres(map));
+        Assert.AreEqual(3, fit.TileCount);
+        Assert.AreEqual(0, fit.RmsErrorCm, 1e-9, "an affine camera is fitted exactly");
+        double x, y;
+        fit.ToCm(17, 9, out x, out y);
+        Assert.AreEqual(Cm(17, 9)[0], x, 1e-9);
+        Assert.AreEqual(Cm(17, 9)[1], y, 1e-9, "y up the arena, down the image");
+        Assert.AreEqual(0, fit.RotationDeg, 1e-9, "the image's right is the arena's +x");
+        Assert.IsFalse(fit.Mirrored, "the image's y running down is a camera looking down, not a mirror");
+        // A camera turned 90 degrees, a vertically flipped image (a mirror) and an arena wired end to end reversed (each tile
+        // where the tile opposite it through the arena's centre is, a half turn on a 5 x 5 arena): each fitted with no error.
+        var turned = ArenaCoordinates.Fit(map, map.Tiles.ToDictionary(t => t, t => new[] { map.Region(t).CentroidY / 2, map.Region(t).CentroidX / 2 }));
+        Assert.AreEqual(90, turned.RotationDeg, 1e-9);
+        Assert.IsFalse(turned.Mirrored);
+        var flipped = ArenaCoordinates.Fit(map, map.Tiles.ToDictionary(t => t, t => new[] { 3 + map.Region(t).CentroidX / 2, map.Region(t).CentroidY / 2 }));
+        Assert.AreEqual(0, flipped.RmsErrorCm, 1e-9);
+        Assert.IsTrue(flipped.Mirrored);
+        var reversed = ArenaCoordinates.Fit(map, map.Tiles.ToDictionary(t => t, t => new[] { 50 - Cm(map.Region(t).CentroidX, map.Region(t).CentroidY)[0], 50 - Cm(map.Region(t).CentroidX, map.Region(t).CentroidY)[1] }));
+        Assert.AreEqual(0, reversed.RmsErrorCm, 1e-9);
+        Assert.AreEqual(180, Math.Abs(reversed.RotationDeg), 1e-6, "a half turn, as a camera turned round reads");
+        Assert.IsFalse(reversed.Mirrored, "a reversed arena is no mirror");
+        fit.ToCm(double.NaN, 9, out x, out y);
+        Assert.IsTrue(double.IsNaN(x) && double.IsNaN(y));
+        // Too few tiles with a centre, or all in one line, are refused.
+        var off = Centres(map);
+        off.Remove("tile03");
+        StringAssert.Contains(Assert.ThrowsException<InvalidOperationException>(() => ArenaCoordinates.Fit(map, off)).Message, "2 mapped tile(s) have a centre");
+        var line = new LitLabels(30, 10);
+        for (int i = 0; i < 3; i++)
+        {
+            int stride;
+            var frame = Frame.Make(30, 10, 10, out stride);
+            Frame.Fill(frame, stride, 1 + 10 * i, 4, 8, 1, 250);
+            line.Add(LitRegion.Above(frame, 30, 10, stride, 100), i + 1);
+        }
+        var flat = new TileMap(new[] { "a", "b", "c" }, line);
+        StringAssert.Contains(Assert.ThrowsException<InvalidOperationException>(() => ArenaCoordinates.Fit(flat, Centres(flat))).Message, "in one line");
+    }
+
+    [TestMethod]
+    public void WithFourTilesOffTheAffineTheErrorIsReported()
+    {
+        var labels = new LitLabels(30, 30);
+        var places = new[] { new[] { 0, 0 }, new[] { 20, 0 }, new[] { 0, 20 }, new[] { 20, 20 } };
+        for (int i = 0; i < 4; i++)
+        {
+            int stride;
+            var frame = Frame.Make(30, 30, 10, out stride);
+            Frame.Fill(frame, stride, places[i][0], places[i][1], 9, 9, 250);
+            labels.Add(LitRegion.Above(frame, 30, 30, stride, 100), i + 1);
+        }
+        var map = new TileMap(new[] { "a", "b", "c", "d" }, labels);
+        var centres = Centres(map);
+        centres["d"] = new[] { centres["d"][0] + 2, centres["d"][1] };   // 2 cm off the plane the others make
+        var fit = ArenaCoordinates.Fit(map, centres);
+        Assert.AreEqual(0.5, fit.RmsErrorCm, 1e-9, "least squares spreads the 2 cm: 0.5 cm at each of the four");
+    }
+
+    [TestMethod]
+    public void TheLivePositionComesAFewTimesASecondWithItsTileAndCm()
+    {
+        var rows = new Subject<Timestamped<PositionRow>>();
+        var map = new Subject<TileMap>();
+        var layout = new Subject<ArenaLayout>();
+        var live = new List<LivePosition>();
+        new LivePositions().Process(rows, map, layout).Subscribe(live.Add);
+        Func<double, double, bool, bool, Timestamped<PositionRow>> row = (t, x, found, inZone) => Timestamped.Create(new PositionRow
+        {
+            xPixels = found ? x : double.NaN, yPixels = found ? 5 : double.NaN, found = found, inStartZone = inZone,
+        }, t);
+        rows.OnNext(row(0.0, 15, true, false));
+        Assert.AreEqual("", live[0].mouseTile, "no map yet: no tile");
+        Assert.IsTrue(double.IsNaN(live[0].mouseXCm));
+        var mapped = Mapped();
+        map.OnNext(mapped);
+        layout.OnNext(new ArenaLayout("tile01,tile02,tile03", "left,right", Centres(mapped)));
+        // A 50 Hz camera for 1 s: four a second of Harp time, each the first row at or after its quarter.
+        for (int frame = 1; frame <= 50; frame++) rows.OnNext(row(frame * 0.02, 15, true, frame > 25));
+        Assert.AreEqual(4, live.Count, "0, then 0.26, 0.52 and 0.78 s");
+        Assert.AreEqual("tile02", live[1].mouseTile);
+        Assert.AreEqual(Cm(15, 5)[0], live[1].mouseXCm, 1e-9);
+        Assert.AreEqual(Cm(15, 5)[1], live[1].mouseYCm, 1e-9);
+        Assert.IsFalse(live[1].inStartZone);
+        Assert.IsTrue(live[3].inStartZone);
+        rows.OnNext(row(1.3, 10, true, false));
+        Assert.AreEqual("", live[4].mouseTile, "on no tile: empty, its place still in cm");
+        Assert.AreEqual(Cm(10, 5)[0], live[4].mouseXCm, 1e-9);
+        rows.OnNext(row(1.6, 0, false, false));
+        Assert.AreEqual("", live[5].mouseTile);
+        Assert.IsTrue(double.IsNaN(live[5].mouseXCm) && double.IsNaN(live[5].mouseYCm), "not found: NaN");
+        CollectionAssert.AreEqual(LivePosition.Metrics.Split(','), typeof(LivePosition).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance).Select(f => f.Name).ToArray(), "every public field is a metric");
+        Assert.ThrowsException<InvalidOperationException>(() => new LivePositions { IntervalSeconds = 0 }.Process(rows, map, layout).Subscribe());
+    }
+}

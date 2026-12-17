@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=../src/DataSchemas/ucl_open_coen_arena_localization_task.json
+# Task parameters for the coen-arena-localization task: after the interval the trial starts once the mouse has stayed in
+# the start tile for its dwell; one floor tile lights; the first lick at the target spout in the response window is
+# correct (rewarded at that valve), one at the other spout incorrect (time-out), none noResponse (its own time-out).
+# Read by src/main.bonsai at Go. Each trial condition's set is over the task's values (any field but x-experiment-fields);
+# its trialType is derived from its target (x-trial-types), and it sets visualStimulus.tile, the tile its target's trials light
+# (a cue: it need not be the spout's tile), so no tile is drawn apart from its target. Every value is a list, one entry drawn per trial, but the
+# experiment fields (curriculum, trialConditions, rngSeed) and repeats. Tracking the mouse and mapping the tiles
+# are rig.yml's (ledArena.main.tracking and tileMapping), not the task's.
+# The task as read at Go is written to the experiment folder as Settings\Settings_Task_<DateTime>.json.
+taskParameters:
+  rngSeed: null            # null = the workflow draws one at Go; each seed used is a RngSeed event in WorkflowData_Events
+  curriculum:              # app-rig-control fills it at launch; empty here: Go refuses it
+  trialConditions:         # the trial mix, one whole value: a curriculum stage's conditions replace it
+    - weight: 10
+      set: { target: left, visualStimulus.tile: [tile02] }
+    - weight: 10
+      set: { target: right, visualStimulus.tile: [tile10] }
+  trialStructure:
+    itiMinSeconds: [3.0]                    # s, from the last outcome (after any timeout) to the stimulus, with the mouse in the start zone
+    itiMaxSeconds: [3.5]                    # s
+    lickQuietSeconds: [0]                   # s with both spouts released before the trial start; 0 off
+    stimulusToResponseWindowSeconds: [0]    # s, from the stimulus to the response window; licks before it do not count
+    responseWindowSeconds: [5.0]            # s; the first lick in it ends the trial, none by its end is noResponse
+  visualStimulus:
+    tile: [tile02]           # the tile lit at the stimulus: a fallback no trial draws, as every condition sets its own with its target
+    red: [255]               # 0 to 255
+    green: [255]
+    blue: [255]
+    brightness: [1.0]        # 0 to 1, scales the colour
+  reward:
+    sizeUl: [3]              # ul, planned from the valve's calibration, at the target's valve
+    largeMultiplier: [2]     # above 1
+    largeProbability: [0.0]  # 0: no large rewards
+    tone:
+      levelDbfs: [mute]      # no speakers: only mute
+  autoRewardProbability: [0.0]  # chance a trial's miss is rewarded at the target's spout (outcome auto); 0: never
+  penalty:
+    incorrect:               # a lick at the other spout
+      timeoutSeconds: [2.0]  # s before the next interval
+      sound:
+        levelDbfs: [mute]    # no speakers: only mute
+      flash:
+        brightness: [0]      # no projector: only 0
+        rateHz: [10]
+    noResponse:              # no lick by the window's end
+      timeoutSeconds: [2.0]
+      sound:
+        levelDbfs: [mute]
+      flash:
+        brightness: [0]
+        rateHz: [10]
+  startZone:
+    tile: [tile17]           # the mouse must be in it for the trial to start; [null]: no start zone, it starts wherever the mouse is
+    dwellSeconds: [0.2]      # s inside it, without a break, before the trial starts
+  stimulus:
+    durationSeconds: [null]              # s, the longest the tile stays lit (null: no cap)
+    responseToStimulusOffSeconds: [0]    # s from the response (a miss: the window's end) to the tile off; 0 at the response
+  repeats:
+    maxRepeats: 0            # repeats in a row at most; 0 exactly when repeatOn is never
+    repeatOn: never          # never, noResponse or notCorrect
