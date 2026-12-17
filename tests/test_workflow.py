@@ -70,7 +70,8 @@ def test_the_tiles_are_mapped_before_ready_once_the_arena_is_up():
     assert _into(nodes, edges, arena_up) == {"Source1": "ReadyStages"}
     mapped = {p.get("Name"): p.get("Selector") for a, b, _ in edges if b == mapper and nodes[a].get(XSI) == "PropertyMapping"
               for p in nodes[a].iter(W + "Property")}
-    assert mapped == {"Threshold": "Settings.TileMapping.Threshold", "SettleFrames": "Settings.TileMapping.SettleFrames", "Tiles": "TileList"}
+    assert mapped == {"Threshold": "Settings.TileMapping.Threshold", "SettleFrames": "Settings.TileMapping.SettleFrames", "Tiles": "TileList",
+                      "TileCentres": "CentreList"}
     # The map, once, announced as TilesMapped, the stage ArenaHardware's ReadyGate waits for with LabClockChecked.
     stages = [c.findtext("{clr-namespace:CoenRigs.Core;assembly=CoenRigs.Core}Stage") for c in MAIN.iter(W + "Combinator") if c.get(XSI) == "core:AnnounceStage"]
     assert stages == ["TilesMapped"]
@@ -199,10 +200,6 @@ def test_no_wall_clock_wait_inside_task_logic():
 def test_every_harp_delay_runs_on_the_timestamp_clock():
     _, off = lint.harp_delays_off_the_clock(WORKFLOW)
     assert off == []
-
-def test_the_tile_mapper_is_given_the_tile_centres_so_a_swapped_tile_stops_it_before_ready():
-    # TileMapper fits the map to rig.yml's tile centres (ArenaLayout.CentreList) and refuses a tile far off its centre.
-    assert '<Property Name="TileCentres" Selector="CentreList" />' in TEXT
 
 
 def test_deploy_names_only_what_the_repo_has():
