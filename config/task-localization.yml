@@ -5,7 +5,7 @@
 # Read by src/main.bonsai at Go. Each trial condition's set is over the task's values (any field but x-experiment-fields);
 # its trialType is derived from its target (x-trial-types), and it sets visualStimulus.tile, the tile its target's trials light
 # (a cue: it need not be the spout's tile), so no tile is drawn apart from its target. Every value is a list, one entry drawn per trial, but the
-# experiment fields (curriculum, trialConditions, rngSeed) and repeats. Tracking the mouse and mapping the tiles
+# experiment fields (curriculum, trialConditions, rngSeed, taskType) and repeats. Tracking the mouse and mapping the tiles
 # are rig.yml's (ledArena.main.tracking and tileMapping), not the task's.
 # The task as read at Go is written to the experiment folder as Settings\Settings_Task_<DateTime>.json.
 taskParameters:
@@ -19,8 +19,8 @@ taskParameters:
   trialStructure:
     itiMinSeconds: [3.0]                    # s, from the last outcome (after any timeout) to the stimulus, with the mouse in the start zone
     itiMaxSeconds: [3.5]                    # s
-    lickQuietSeconds: [0]                   # s with both spouts released before the trial start; 0 off
-    stimulusToResponseWindowSeconds: [0]    # s, from the stimulus to the response window; licks before it do not count
+    lickQuietSeconds: [1.0]                 # s with both spouts released before the trial start, so a mouse still drinking holds it; 0 off
+    stimulusToResponseWindowSeconds: [0.5]  # s, from the stimulus to the response window, as the dome task's; licks before it do not count
     responseWindowSeconds: [5.0]            # s; the first lick in it ends the trial, none by its end is noResponse
   visualStimulus:
     tile: [tile02]           # the tile lit at the stimulus: a fallback no trial draws, as every condition sets its own with its target
@@ -57,5 +57,6 @@ taskParameters:
     durationSeconds: [null]              # s, the longest the tile stays lit (null: no cap)
     responseToStimulusOffSeconds: [0]    # s from the response (a miss: the window's end) to the tile off; 0 at the response
   repeats:
-    maxRepeats: 0            # repeats in a row at most; 0 exactly when repeatOn is never
-    repeatOn: never          # never, noResponse or notCorrect
+    maxRepeats: 5            # repeats in a row at most, as the dome curriculum's; 0 exactly when repeatOn is never
+    repeatOn: notCorrect     # never, noResponse or notCorrect (after incorrect or noResponse; never after auto)
+  taskType: arenaLocalization   # the only value; the share's analysis picks a session's figures by it

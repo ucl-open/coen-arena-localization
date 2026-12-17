@@ -1277,6 +1277,21 @@ namespace UclOpenCoenArenaLocalizationTask
 
 
     /// <summary>
+    /// What the mouse answers, as coen-dome-decision-making's taskType names its tasks: the analysis on the share (summaries.py)
+    ///picks a session's figures by it. arenaLocalization: one floor tile lights, the answer is the target's spout.
+    /// </summary>
+    [System.CodeDom.Compiler.GeneratedCodeAttribute("Bonsai.Sgen", "0.9.0.0 (Newtonsoft.Json v13.0.0.0, YamlDotNet v16.0.0.0)")]
+    [Newtonsoft.Json.JsonConverter(typeof(Newtonsoft.Json.Converters.StringEnumConverter))]
+    public enum TaskType
+    {
+    
+        [System.Runtime.Serialization.EnumMemberAttribute(Value="arenaLocalization")]
+        [YamlDotNet.Serialization.YamlMemberAttribute(Alias="arenaLocalization")]
+        ArenaLocalization = 0,
+    }
+
+
+    /// <summary>
     /// One kind of trial in the mix: its relative weight, its condition-level values (set) by dotted path and the lists it
     ///pairs; its trialType is derived from its target (x-trial-types), never stored. Every task value is a list, one entry
     ///picked per trial.
@@ -1618,6 +1633,8 @@ namespace UclOpenCoenArenaLocalizationTask
     
         private Repeats _repeats;
     
+        private TaskType _taskType;
+    
         public UclOpenCoenArenaLocalizationTaskParameters()
         {
             _trialConditions = new System.Collections.Generic.List<TrialCondition>();
@@ -1645,6 +1662,7 @@ namespace UclOpenCoenArenaLocalizationTask
             _startZone = other._startZone;
             _stimulus = other._stimulus;
             _repeats = other._repeats;
+            _taskType = other._taskType;
         }
     
         /// <summary>
@@ -1875,6 +1893,25 @@ namespace UclOpenCoenArenaLocalizationTask
             }
         }
     
+        /// <summary>
+        /// arenaLocalization: one floor tile lights and the answer is the target's spout (the only value); the share's analysis picks a session's figures by it
+        /// </summary>
+        [Newtonsoft.Json.JsonPropertyAttribute("taskType", Required=Newtonsoft.Json.Required.Always)]
+        [YamlDotNet.Serialization.YamlMemberAttribute(Alias="taskType")]
+        [System.ComponentModel.DescriptionAttribute("arenaLocalization: one floor tile lights and the answer is the target\'s spout (th" +
+            "e only value); the share\'s analysis picks a session\'s figures by it")]
+        public TaskType TaskType
+        {
+            get
+            {
+                return _taskType;
+            }
+            set
+            {
+                _taskType = value;
+            }
+        }
+    
         public System.IObservable<UclOpenCoenArenaLocalizationTaskParameters> Generate()
         {
             return System.Reactive.Linq.Observable.Defer(() => System.Reactive.Linq.Observable.Return(new UclOpenCoenArenaLocalizationTaskParameters(this)));
@@ -1898,7 +1935,8 @@ namespace UclOpenCoenArenaLocalizationTask
             stringBuilder.Append("Target = " + _target + ", ");
             stringBuilder.Append("StartZone = " + _startZone + ", ");
             stringBuilder.Append("Stimulus = " + _stimulus + ", ");
-            stringBuilder.Append("Repeats = " + _repeats);
+            stringBuilder.Append("Repeats = " + _repeats + ", ");
+            stringBuilder.Append("TaskType = " + _taskType);
             return true;
         }
     

@@ -92,7 +92,10 @@ public class TrialRulesTests
             new[] { @"(?m)^  startZone:", "  target: left\n  startZone:", "target is each trial condition's" },
             new[] { @"set: \{ target: right, ", "set: { ", "needs a target in its set" },
             new[] { @"responseToStimulusOffSeconds: \[0\]", "responseToStimulusOffSeconds: [null]", "are both null" },
-            new[] { @"maxRepeats: 0 ", "maxRepeats: 2 ", "repeats.repeatOn never needs repeats.maxRepeats 0" },
+            new[] { @"repeatOn: notCorrect ", "repeatOn: never ", "repeats.repeatOn never needs repeats.maxRepeats 0" },
+            new[] { @"maxRepeats: 5 ", "maxRepeats: 0 ", "repeats.maxRepeats 0 needs repeats.repeatOn never" },
+            new[] { @"lickQuietSeconds: \[1.0\]", "lickQuietSeconds: [10.5]", "lickQuietSeconds is 10.5, not from 0 to 10 s" },
+            new[] { @"stimulusToResponseWindowSeconds: \[0.5\]", "stimulusToResponseWindowSeconds: [-0.1]", "stimulusToResponseWindowSeconds must each be a finite number, 0 or more" },
         };
         foreach (var c in cases)
         {
@@ -217,12 +220,16 @@ public class TrialRulesTests
     [TestMethod]
     public void TheTimingIsTheTaskFiles()
     {
-        var rules = Fixture.Rules(Fixture.Text(@"lickQuietSeconds: \[0\]", "lickQuietSeconds: [0.5]", @"stimulusToResponseWindowSeconds: \[0\]", "stimulusToResponseWindowSeconds: [0.25]"));
+        // The task file's lick quiet wait and response delay, on by default (the dome task's delay, 0.5 s).
+        var rules = Fixture.Rules(Fixture.Text());
         var t = rules.Draw(null);
         var timing = rules.Timing(t);
         Assert.AreEqual(t.itiSeconds, timing.ItiSeconds);
-        Assert.AreEqual(0.5, timing.LickQuietSeconds);
-        Assert.AreEqual(0.25, timing.ResponseDelaySeconds);
+        Assert.AreEqual(1.0, timing.LickQuietSeconds);
+        Assert.AreEqual(0.5, timing.ResponseDelaySeconds);
+        var off = Fixture.Rules(Fixture.Text(@"lickQuietSeconds: \[1.0\]", "lickQuietSeconds: [0]", @"stimulusToResponseWindowSeconds: \[0.5\]", "stimulusToResponseWindowSeconds: [0.25]"));
+        Assert.AreEqual(0.0, off.Timing(off.Draw(null)).LickQuietSeconds);
+        Assert.AreEqual(0.25, off.Timing(off.Draw(null)).ResponseDelaySeconds);
         Assert.AreEqual(5.0, timing.ResponseWindowSeconds);
         Assert.IsTrue(double.IsNaN(timing.StimulusDurationSeconds));
         Assert.AreEqual(0.0, timing.ResponseToStimulusOffSeconds);
@@ -270,8 +277,7 @@ public class TrialRulesTests
     public void AnAutoRewardTrialsMissIsRewardedAtTheTargetsValve()
     {
         // Every trial auto-rewarded: penalty.noResponse may be null, as no miss is penalised.
-        var rules = Fixture.Rules(Fixture.Text(@"autoRewardProbability: \[0.0\]", "autoRewardProbability: [1.0]", @"(?ms)^    noResponse:.*?(?=^  startZone:)", "    noResponse: null\n",
-            @"maxRepeats: 0 ", "maxRepeats: 2 ", @"repeatOn: never ", "repeatOn: notCorrect "));
+        var rules = Fixture.Rules(Fixture.Text(@"autoRewardProbability: \[0.0\]", "autoRewardProbability: [1.0]", @"(?ms)^    noResponse:.*?(?=^  startZone:)", "    noResponse: null\n"));
         var t = rules.Draw(null);
         Assert.IsTrue(t.autoReward);
         var miss = rules.ResponseEnd(t, Fixture.Times(8.0, 3.0));
@@ -301,7 +307,7 @@ public class TrialRulesTests
     [TestMethod]
     public void ATrialIsRepeatedAfterTheOutcomeRepeatOnNamesAtMostMaxRepeatsTimes()
     {
-        var rules = Fixture.Rules(Fixture.Text(@"maxRepeats: 0 ", "maxRepeats: 2 ", @"repeatOn: never ", "repeatOn: notCorrect "));
+        var rules = Fixture.Rules(Fixture.Text(@"maxRepeats: 5 ", "maxRepeats: 2 "));
         var first = rules.Draw(null);
         TrialOutcome previous = rules.ResponseEnd(first, Fixture.Times(8, 3));
         var repeat = rules.Draw(previous);
@@ -353,8 +359,10 @@ public class TrialRulesTests
         Assert.IsTrue(lights[0].IsOff, "every tile off at the first event");
         Assert.AreSame(light, lights[1]);
 
+        // The response window opens stimulusToResponseWindowSeconds (0.5 s) after the stimulus.
+        tick(5.011, 5.55);
         (iti.Trial.target == TargetWords.Left ? left : right).OnNext(true);
-        tick(5.011, 5.02);
+        tick(5.551, 5.56);
         var outcome = events.Single(e => e.Kind == TrialEventKind.Outcome).Outcome;
         var row = outcome.Row.Value;
         Assert.AreEqual(TrialOutcomes.Correct, row.outcome);
@@ -395,6 +403,167 @@ public class TrialRulesTests
         for (var ms = 4001; ms <= 6000 && !completed; ms++) clock.OnNext(ms / 1000.0);
         Assert.IsTrue(events.Any(e => e.Kind == TrialEventKind.Stopping), "the stop request reaches the loop");
         Assert.IsTrue(lights.Last().IsOff, "every tile off at the stop");
+    }
+
+    // A loop on the rules with the start gate open, driven a 1 ms tick at a time, every event in Events.
+    sealed class Loop
+    {
+        public readonly List<TrialEvent<Trial, TileLight, TrialOutcome>> Events = new List<TrialEvent<Trial, TileLight, TrialOutcome>>();
+        public readonly Subject<bool> Left = new Subject<bool>();
+        public readonly Subject<bool> Right = new Subject<bool>();
+        readonly Subject<double> clock = new Subject<double>();
+        int next;
+
+        public Loop(TrialRules rules)
+        {
+            new RunTrials().Process(new BehaviorSubject<TrialRules>(rules), clock, Left, Right, new BehaviorSubject<bool>(true), new Subject<PositionSample>(), () => false)
+                .Subscribe(Events.Add, e => { throw e; });
+        }
+
+        /// <summary>Every tick up to and including <paramref name="seconds"/>.</summary>
+        public void To(double seconds)
+        {
+            for (; next <= (int)Math.Round(seconds * 1000); next++) clock.OnNext(next / 1000.0);
+        }
+
+        /// <summary>A touch and release of a spout at the last tick given.</summary>
+        public void Lick(Subject<bool> spout)
+        {
+            spout.OnNext(true);
+            spout.OnNext(false);
+        }
+
+        public TrialEvent<Trial, TileLight, TrialOutcome> First(TrialEventKind kind)
+        {
+            return Events.FirstOrDefault(e => e.Kind == kind);
+        }
+    }
+
+    // The interval fixed at 3 s, so a test can time a lick against its end.
+    static readonly string[] FixedIti = { @"itiMaxSeconds: \[3.5\]", "itiMaxSeconds: [3.0]" };
+
+    [TestMethod]
+    public void TheLickQuietWaitHoldsTheStartUntilBothSpoutsHaveRestedItsLength()
+    {
+        // lickQuietSeconds 1.0, the interval 0 to 3 s: a lick released at 2.000 s holds nothing, one at 2.001 s holds the
+        // start to 3.001 s, and the hold is the row's quietWaitSeconds.
+        foreach (var lick in new[] { 2.0, 2.001, 2.5 })
+        {
+            var loop = new Loop(Fixture.Rules(Fixture.Text(FixedIti)));
+            loop.To(lick);
+            loop.Lick(loop.Left);
+            loop.To(4);
+            var start = loop.First(TrialEventKind.Start);
+            Assert.IsNotNull(start, "a trial starts once the spouts have rested 1 s");
+            Assert.AreEqual(Math.Max(3.0, lick + 1.0), start.Seconds, 1e-9, "a lick at " + lick);
+            loop.To(start.Seconds + 0.5);
+            loop.Lick(start.Trial.target == TargetWords.Left ? loop.Left : loop.Right);
+            loop.To(start.Seconds + 0.6);
+            var row = loop.First(TrialEventKind.Outcome).Outcome.Row.Value;
+            Assert.AreEqual(Math.Max(0, lick - 2.0), row.quietWaitSeconds, 1e-9);
+        }
+        // Licking on through the interval holds the start for as long.
+        var drinking = new Loop(Fixture.Rules(Fixture.Text(FixedIti)));
+        for (var s = 0.1; s < 5.0; s += 0.15)
+        {
+            drinking.To(s);
+            drinking.Lick(drinking.Right);
+        }
+        drinking.To(5.8);
+        Assert.IsNull(drinking.First(TrialEventKind.Start), "no trial while the mouse keeps licking");
+    }
+
+    [TestMethod]
+    public void LicksCountOnlyFromTheResponseDelaysEnd()
+    {
+        // stimulusToResponseWindowSeconds 0.5: the stimulus at 3 s, a lick at 3.499 s is no choice, the next at 3.500 s is.
+        var loop = new Loop(Fixture.Rules(Fixture.Text(FixedIti)));
+        loop.To(3.0);
+        var stimulus = loop.First(TrialEventKind.Stimulus);
+        Assert.AreEqual(3.0, stimulus.Seconds, 1e-9);
+        var trial = loop.First(TrialEventKind.Start).Trial;
+        var wrong = trial.target == TargetWords.Left ? loop.Right : loop.Left;
+        loop.To(3.499);
+        loop.Lick(wrong);
+        Assert.IsNull(loop.First(TrialEventKind.Outcome), "a lick in the response delay is not counted");
+        loop.To(3.5);
+        loop.Lick(trial.target == TargetWords.Left ? loop.Left : loop.Right);
+        var row = loop.First(TrialEventKind.Outcome).Outcome.Row.Value;
+        Assert.AreEqual(TrialOutcomes.Correct, row.outcome, "the first lick in the window decides, not the one in the delay");
+        Assert.AreEqual(3.5, row.choiceTime, 1e-9);
+    }
+
+    [TestMethod]
+    public void AWrongOrMissedTrialRepeatsUpToTheTaskFilesFiveTimes()
+    {
+        // repeatOn notCorrect, maxRepeats 5: a trial answered wrong or missed is drawn again, the same target and tile,
+        // repeatCount 1 to 5, then a new draw; correct ends the run.
+        var rules = Fixture.Rules(Fixture.Text());
+        var trial = rules.Draw(null);
+        var wrong = trial.target == TargetWords.Left ? 1 : 0;
+        for (var n = 1; n <= 5; n++)
+        {
+            var outcome = n % 2 == 0 ? rules.ResponseEnd(trial, Fixture.Times(8, 3.5)) : rules.Lick(trial, wrong, Fixture.Times(4, 3.5), new List<TileLight>());
+            var repeat = rules.Draw(outcome);
+            Assert.AreEqual(n, repeat.repeatCount);
+            Assert.AreEqual(trial.target, repeat.target);
+            Assert.AreEqual(trial.stimulusTile, repeat.stimulusTile);
+            Assert.AreEqual(trial.trialCombinationId, repeat.trialCombinationId);
+            Assert.AreEqual(n, outcome.Row.Value.repeatCount + 1, "the row's repeatCount is the trial's own");
+            trial = repeat;
+        }
+        Assert.AreEqual(0, rules.Draw(rules.Lick(trial, wrong, Fixture.Times(4, 3.5), new List<TileLight>())).repeatCount, "after the fifth repeat, a new draw");
+        var fresh = rules.Draw(null);
+        Assert.AreEqual(0, rules.Draw(rules.Lick(fresh, fresh.target == TargetWords.Left ? 0 : 1, Fixture.Times(4, 3.5), new List<TileLight>())).repeatCount);
+    }
+
+    // The curriculum's correctRate as app-rig-control works it out (curriculum._value), with this task's words (its view:
+    // correct is outcome correct, auto is outcome auto) and leaveOut [repeats, autoRewarded]: correct over the trials left.
+    static double CorrectRate(IEnumerable<TrialRow> rows, bool leaveOut)
+    {
+        var kept = rows.Where(r => !leaveOut || (r.repeatCount == 0 && r.outcome != TrialOutcomes.Auto)).ToList();
+        return kept.Count(r => r.outcome == TrialOutcomes.Correct) / (double)kept.Count;
+    }
+
+    // Stage 0's values (the starter curriculum's Spout Association): no start zone, half the trials auto-rewarded, a 30 s window.
+    static readonly string[] StageZero = { @"tile: \[tile17\]", "tile: [null]", @"autoRewardProbability: \[0.0\]", "autoRewardProbability: [0.5]",
+        @"responseWindowSeconds: \[5.0\]", "responseWindowSeconds: [30]" };
+
+    // A mouse's choice on each trial: the spout (0 left, 1 right), -1 for none; given the trial and the last outcome's row.
+    static List<TrialRow> Run(Func<Trial, TrialRow, int> choose, int trials)
+    {
+        var rules = Fixture.Rules(Fixture.Text(StageZero));
+        var rows = new List<TrialRow>();
+        TrialOutcome last = null;
+        for (var i = 0; i < trials; i++)
+        {
+            var trial = rules.Draw(last);
+            var spout = choose(trial, last == null ? null : last.Row.Value);
+            last = spout < 0 ? rules.ResponseEnd(trial, Fixture.Times(33.5, 3.5)) : rules.Lick(trial, spout, Fixture.Times(4, 3.5), new List<TileLight>());
+            rows.Add(last.Row.Value);
+        }
+        return rows;
+    }
+
+    [TestMethod]
+    public void AMouseParkedAtOneSpoutNoLongerPassesStageZero()
+    {
+        const double Criterion = 0.7;   // stage 0's correctRate in the starter curriculum, as the dome's stages 1 to 4
+        // Parked at the left spout, licking every trial: a new draw is right half the time, its repeats all wrong.
+        var parked = Run((t, last) => 0, 2000);
+        var rate = CorrectRate(parked, true);
+        Assert.IsTrue(rate > 0.45 && rate < 0.55 && rate < Criterion, "parked: " + rate);
+        Assert.IsTrue(parked.Count(r => r.repeatCount > 0) > 500, "every right trial repeats");
+        // Win-stay, lose-shift: a repeat answers right once the side is known, so counting repeats would lift it to about 2/3.
+        var shifter = Run((t, last) => last == null ? 0 : (last.outcome == TrialOutcomes.Correct) == (last.choice == Choice.Left) ? 0 : 1, 2000);
+        Assert.IsTrue(CorrectRate(shifter, false) > 0.6, "with repeats counted: " + CorrectRate(shifter, false));
+        Assert.IsTrue(CorrectRate(shifter, true) < 0.55, "repeats left out: " + CorrectRate(shifter, true));
+        // An auto trial (a miss, rewarded) is left out: a mouse that never licks scores 0 on the misses that were not auto.
+        var idle = Run((t, last) => -1, 200);
+        Assert.IsTrue(idle.Any(r => r.outcome == TrialOutcomes.Auto) && idle.All(r => r.outcome != TrialOutcomes.Correct));
+        Assert.AreEqual(0.0, CorrectRate(idle, true));
+        // A mouse that follows the lit tile passes.
+        Assert.AreEqual(1.0, CorrectRate(Run((t, last) => t.target == TargetWords.Left ? 0 : 1, 200), true));
     }
 }
 
