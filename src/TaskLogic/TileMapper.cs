@@ -258,6 +258,7 @@ public class TileMapping
     readonly int settleFrames;
     readonly IDictionary<string, double[]> centresCm;
     LitLabels labels;
+    LitRegion background;   // the pixels bright in the all-off frame before the tile lit now
     int width, height;
     int tile = -1;      // the tile lit (or last lit), -1 before the first
     bool lit;
@@ -308,6 +309,8 @@ public class TileMapping
         }
         if (tile + 1 < tiles.Length)
         {
+            // This frame has every tile off: what is bright in it (a reflection, a status light) is no tile's.
+            background = LitRegion.Above(gray, width, height, stride, threshold);
             tile++;
             lit = true;
             return new TileMapStep { Light = new TileLight(tiles[tile], 255, 255, 255) };
@@ -337,9 +340,12 @@ public class TileMapping
     // staying the earlier's; none lit, or more shared than MaxSharedLitFraction, stops the mapping.
     void Capture(byte[] gray, int stride)
     {
-        var overlap = labels.Add(LitRegion.Above(gray, width, height, stride, threshold), tile + 1);
+        // A pixel already bright in the all-off frame before this tile is left out, before the hull and the overlap count.
+        var own = (byte[])gray.Clone();
+        for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) if (background.IsLit(x, y)) own[y * stride + x] = 0;
+        var overlap = labels.Add(LitRegion.Above(own, width, height, stride, threshold), tile + 1);
         var lit = overlap.Taken + overlap.Pixels;
-        if (lit == 0) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights no pixel above rig.yml's ledArena tileMapping.threshold ({1}): check the tile, the camera, or lower the threshold.", tiles[tile], threshold));
+        if (lit == 0) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights no pixel above rig.yml's ledArena tileMapping.threshold ({1}) that was not already bright with every tile off: check the tile, the camera, stray light on the floor (the arena preflight), or lower the threshold.", tiles[tile], threshold));
         if (overlap.Pixels > MaxSharedLitFraction * lit) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights pixels {1} already took ({2} of its {3}, more than the {4:0%} a shared border may): raise rig.yml's ledArena tileMapping.threshold ({5}) or check the arena's wiring.", tiles[tile], tiles[overlap.MostLabel - 1], overlap.Pixels, lit, MaxSharedLitFraction, threshold));
     }
 }

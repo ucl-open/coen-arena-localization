@@ -198,7 +198,7 @@ public class TileMapperTests
     }
 
     // The map of tiles lit in the dictionary's order on a width x height floor of 10, each lit tile drawn by its painter at 250.
-    static TileMap MapWith(int width, int height, Dictionary<string, Action<byte[], int>> paint, IDictionary<string, double[]> centresCm = null)
+    static TileMap MapWith(int width, int height, Dictionary<string, Action<byte[], int>> paint, IDictionary<string, double[]> centresCm = null, Action<byte[], int> always = null)
     {
         var mapping = new TileMapping(paint.Keys.ToList(), 100, 1, centresCm);
         var shown = TileLight.Off;
@@ -206,6 +206,7 @@ public class TileMapperTests
         {
             int stride;
             var frame = Frame.Make(width, height, 10, out stride);
+            if (always != null) always(frame, stride);
             if (!shown.IsOff) paint[shown.Tile](frame, stride);
             var step = mapping.Step(frame, width, height, stride);
             if (step.Map != null) return step.Map;
@@ -253,6 +254,21 @@ public class TileMapperTests
         Assert.AreEqual("tile01", map.TileAt(15, 9), "in tile01's hull alone");
         Assert.AreEqual("tile02", map.TileAt(17, 9), "lit by tile02, inside tile01's hull");
         Assert.AreEqual("tile02", map.TileAt(19, 9), "unlit in both hulls, nearer tile02's lit centroid (25.6) than tile01's (8.9)");
+    }
+
+    [TestMethod]
+    public void ASteadyBrightSpotIsNoTilesPixel()
+    {
+        // A reflection bright in every frame, inside tile02: bright in the all-off frame before each tile, so neither takes it.
+        var map = MapWith(62, 30, new Dictionary<string, Action<byte[], int>>
+        {
+            { "tile01", (f, s) => Frame.Fill(f, s, 0, 0, 30, 30, 250) },
+            { "tile02", (f, s) => Frame.Fill(f, s, 32, 0, 30, 30, 250) },
+        }, null, (f, s) => Frame.Fill(f, s, 45, 14, 3, 3, 250));
+        Assert.AreEqual(900, map.Region("tile01").ZonePixelCount, "tile01's zone does not stretch to the spot");
+        Assert.AreEqual(891, map.Region("tile02").PixelCount, "the spot is not lit by tile02");
+        Assert.AreEqual("tile02", map.TileAt(46, 15), "the spot is inside tile02's zone");
+        Assert.AreEqual("", map.TileAt(31, 15));
     }
 
     [TestMethod]
