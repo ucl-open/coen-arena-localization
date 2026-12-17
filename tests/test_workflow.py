@@ -12,6 +12,7 @@ W = "{https://bonsai-rx.org/2018/workflow}"
 XSI = "{http://www.w3.org/2001/XMLSchema-instance}type"
 SCR = "{clr-namespace:Bonsai.Scripting.Expressions;assembly=Bonsai.Scripting.Expressions}"
 CONTROL = "{clr-namespace:CoenRigs.Control;assembly=CoenRigs.Control}"
+TRIALS = "{clr-namespace:CoenRigs.Trials;assembly=CoenRigs.Trials}"
 TEXT = (ROOT / "src" / "main.bonsai").read_text(encoding="utf-8-sig")
 MAIN = ET.fromstring(TEXT.encode("utf-8"))
 
@@ -148,7 +149,7 @@ def test_the_metrics_are_the_view_s():
     names = {c.findtext(CONTROL + "Name") for c in MAIN.iter(W + "Combinator") if c.get(XSI) == "orcl:ReportMetric"}
     shared, _live = [c for c in MAIN.iter(W + "Combinator") if c.get(XSI) == "orcl:ReportTrialMetrics"]
     assert shared.findtext(CONTROL + "Members") == "trialNumber,trialType,rewardOfferedUl"
-    assert names == {"target", "stimulusTile", "curriculumStage"}
+    assert names == {"target", "stimulusTile", "curriculumStage", "startZoneTile"}
     # stimulusTile is the tile lit now, from the trial events (ArenaLights), empty when none is lit.
     nodes, edges = _scope("Status")
     (tile,) = [i for i, n in enumerate(nodes) if n.findtext(f"{W}Combinator/{CONTROL}Name") == "stimulusTile"]
@@ -156,6 +157,13 @@ def test_the_metrics_are_the_view_s():
     assert nodes[selector].findtext(W + "Selector") == "Tile" and _into(nodes, edges, selector) == {"Source1": "ext:ArenaLights"}
     (lights,) = [a for a, b, _ in edges if b == selector]
     assert _into(nodes, edges, lights) == {"Source1": "TrialEvents"}
+    # startZoneTile, which app-rig-control's arena view reads: the start tile of the trial drawn last, set at its Iti event.
+    (start,) = [i for i, n in enumerate(nodes) if n.findtext(f"{W}Combinator/{CONTROL}Name") == "startZoneTile"]
+    (selector,) = [a for a, b, _ in edges if b == start]
+    assert nodes[selector].findtext(W + "Selector") == "Trial.startZoneTile"
+    (pick,) = [a for a, b, _ in edges if b == selector]
+    assert _kind(nodes[pick]) == "trl:PickTrialEvents" and nodes[pick].findtext(f"{W}Combinator/{TRIALS}Kind") == "Iti"
+    assert _into(nodes, edges, pick) == {"Source1": "TrialEvents"}
 
 
 def test_the_live_position_is_every_public_field_of_live_position_a_few_times_a_second():
@@ -163,11 +171,11 @@ def test_the_live_position_is_every_public_field_of_live_position_a_few_times_a_
     source = (ROOT / "src" / "TaskLogic" / "LivePosition.cs").read_text(encoding="utf-8")
     body = re.search(r"public class LivePosition\s*\{(.*?)\n\}", source, re.DOTALL).group(1)
     fields = re.findall(r"^\s{4}public (?:string|double|bool|int) (\w+)", body, re.MULTILINE)
-    assert fields == ["mouseTile", "mouseXCm", "mouseYCm", "inStartZone"]
+    assert fields == ["mouseTile", "mouseXCm", "mouseYCm", "inStartZone", "startWaitSeconds"]
     assert re.search(r'Metrics = "([^"]+)"', body).group(1) == ",".join(fields)
     nodes, edges = _scope("Status")
     (positions,) = [i for i, n in enumerate(nodes) if _kind(n) == "ext:LivePositions"]
-    assert _into(nodes, edges, positions) == {"Source1": "PositionRows", "Source2": "TileMap", "Source3": "ArenaLayout"}
+    assert _into(nodes, edges, positions) == {"Source1": "PositionRows", "Source2": "TileMap", "Source3": "ArenaLayout", "Source4": "TrialEvents"}
     assert 0 < float(nodes[positions].findtext(f"{W}Combinator/{{clr-namespace:;assembly=Extensions}}IntervalSeconds")) <= 0.5
     (report,) = [b for a, b, _ in edges if a == positions]
     assert _kind(nodes[report]) == "orcl:ReportTrialMetrics" and nodes[report].findtext(f"{W}Combinator/{CONTROL}Members") == ",".join(fields)

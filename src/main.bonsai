@@ -373,7 +373,7 @@
             </Expression>
             <Expression xsi:type="GroupWorkflow">
               <Name>StartGate</Name>
-              <Description>Each position with the tile map and the trial's start zone (StartZone) as a WorkflowData_Position row with inStartZone, logged row by row from Go (one file for the experiment); the gate (StartGate) open once the mouse has been found inside the start tile for its dwell, closed on leaving, on a lost frame and when the start zone changes, and open while the trial has no start zone (startZone.tile null; StartGateOpen, RunTrials' gate).</Description>
+              <Description>Each position with the tile map and the trial's start zone (StartZone) as a WorkflowData_Position row with inStartZone, logged row by row from Go (one file for the experiment); the gate (StartGate) open once the mouse has been found inside the start tile for its dwell, closed on leaving, on a lost frame and at the draw of a trial with another start zone (TrialRules.StartZoneDrawn, before its interval begins), and open while the trial has no start zone (startZone.tile null; StartGateOpen, RunTrials' gate).</Description>
               <Workflow>
                 <Nodes>
                   <Expression xsi:type="SubscribeSubject">
@@ -602,7 +602,7 @@
             </Expression>
             <Expression xsi:type="GroupWorkflow">
               <Name>Status</Name>
-              <Description>The metrics, each chain ending in its reporter (curriculumStage is TaskRules'); app-rig-control computes counts, water and performance from the files. The current trial, named as WorkflowData_Trials's columns: the shared trialNumber, trialType and rewardOfferedUl (CoenRigs.Control ReportTrialMetrics), then the task's own target. stimulusTile: the tile lit now (ArenaLights), empty when none is. The mouse now, for Rig Control's live panel, four times a second of Harp time (LivePositions): mouseTile, mouseXCm, mouseYCm and inStartZone, each a public field of LivePosition reported by name (ReportTrialMetrics' Members), so a new one is a field there and its name here.</Description>
+              <Description>The metrics, each chain ending in its reporter (curriculumStage is TaskRules'); app-rig-control computes counts, water and performance from the files. The current trial, named as WorkflowData_Trials's columns: the shared trialNumber, trialType and rewardOfferedUl (CoenRigs.Control ReportTrialMetrics), then the task's own target. stimulusTile: the tile lit now (ArenaLights), empty when none is. startZoneTile: the start tile of the trial drawn last, set at each draw (its Iti event), empty when that trial has no start zone. The mouse now, for Rig Control's live panel, four times a second of Harp time (LivePositions): mouseTile, mouseXCm, mouseYCm, inStartZone and startWaitSeconds (how long the trial drawn last has waited to start since its interval ended, NaN when none waits), each a public field of LivePosition reported by name (ReportTrialMetrics' Members), so a new one is a field there and its name here.</Description>
               <Workflow>
                 <Nodes>
                   <Expression xsi:type="SubscribeSubject">
@@ -651,7 +651,20 @@
                   </Expression>
                   <Expression xsi:type="Combinator">
                     <Combinator xsi:type="orcl:ReportTrialMetrics">
-                      <orcl:Members>mouseTile,mouseXCm,mouseYCm,inStartZone</orcl:Members>
+                      <orcl:Members>mouseTile,mouseXCm,mouseYCm,inStartZone,startWaitSeconds</orcl:Members>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="trl:PickTrialEvents">
+                      <trl:Kind>Iti</trl:Kind>
+                    </Combinator>
+                  </Expression>
+                  <Expression xsi:type="MemberSelector">
+                    <Selector>Trial.startZoneTile</Selector>
+                  </Expression>
+                  <Expression xsi:type="Combinator">
+                    <Combinator xsi:type="orcl:ReportMetric">
+                      <orcl:Name>startZoneTile</orcl:Name>
                     </Combinator>
                   </Expression>
                 </Nodes>
@@ -665,7 +678,11 @@
                   <Edge From="8" To="11" Label="Source1" />
                   <Edge From="9" To="11" Label="Source2" />
                   <Edge From="10" To="11" Label="Source3" />
+                  <Edge From="4" To="11" Label="Source4" />
                   <Edge From="11" To="12" Label="Source1" />
+                  <Edge From="4" To="13" Label="Source1" />
+                  <Edge From="13" To="14" Label="Source1" />
+                  <Edge From="14" To="15" Label="Source1" />
                 </Edges>
               </Workflow>
             </Expression>

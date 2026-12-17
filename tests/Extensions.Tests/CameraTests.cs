@@ -1,6 +1,7 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Bonsai.Harp;
 using CoenRigs.Devices;
+using CoenRigs.Trials;
 using CoenRigs.Video;
 using System;
 using System.Collections.Generic;
@@ -476,7 +477,7 @@ public class StartZoneTests
     }
 
     [TestMethod]
-    public void TheOperatorLogsEveryFrameAndTheGateOnlyItsChanges()
+    public void TheOperatorLogsEveryFrameAndTheGateFollowsEachRow()
     {
         var positions = new Subject<PositionSample>();
         var map = new BehaviorSubject<TileMap>(Map());
@@ -495,7 +496,7 @@ public class StartZoneTests
         Assert.AreEqual(0.3, rows[3].Seconds);
         Assert.AreEqual(30L, rows[3].Value.frameId);
         Assert.AreEqual(15.0, rows[3].Value.xPixels);
-        CollectionAssert.AreEqual(new[] { false, true, false }, gate.ToArray(), "false at once, then each change");
+        CollectionAssert.AreEqual(new[] { false, false, false, false, true, true, false }, gate.ToArray(), "false at once, then after each row");
     }
 
     [TestMethod]
@@ -517,11 +518,148 @@ public class StartZoneTests
         published.Connect();
         foreach (var sample in new[] { At(0, 5), At(0.1, 15, false), At(0.2, 15) }) positions.OnNext(sample);
         Assert.IsTrue(rows.All(r => !r.Value.inStartZone));
-        CollectionAssert.AreEqual(new[] { false, true }, gate.ToArray(), "open from the first frame");
-        // The next trial with the task's start tile closes it again until the mouse dwells there.
+        CollectionAssert.AreEqual(new[] { false, true, true, true }, gate.ToArray(), "open from the first frame");
+        // Each draw with no start zone opens it at the draw; the next with the task's start tile closes it at its draw, and
+        // it stays closed until the mouse has dwelt there.
+        var before = gate.Count;
         do trial = rules.Draw(null); while (trial.target != TargetWords.Right);
+        Assert.IsTrue(gate.Skip(before).Take(gate.Count - before - 1).All(open => open), "open at each draw with no start zone");
+        Assert.IsFalse(gate.Last(), "closed at the draw of a start zone");
         positions.OnNext(At(0.3, 15));
-        CollectionAssert.AreEqual(new[] { false, true, false }, gate.ToArray());
+        Assert.IsFalse(gate.Last(), "inside, but not yet for the dwell");
+        positions.OnNext(At(0.5, 15));
+        Assert.IsTrue(gate.Last(), "0.2 s inside");
+    }
+
+    // The start as the workflow wires it: the camera's samples through StartZone and StartGate into the trial loop on the rules,
+    // a 1 ms Harp tick at a time, a camera frame every FrameMs with the mouse at MouseX (tile01 below x 10, tile02 from 10; NaN
+    // not found), each frame before the tick of its ms. Rows and Events carry what the workflow's PositionRows and TrialEvents do.
+    internal sealed class GatedLoop
+    {
+        public const int FrameMs = 30;
+        public readonly List<TrialEvent<Trial, TileLight, TrialOutcome>> Events = new List<TrialEvent<Trial, TileLight, TrialOutcome>>();
+        public readonly Subject<bool> Left = new Subject<bool>();
+        public readonly Subject<bool> Right = new Subject<bool>();
+        public readonly IConnectableObservable<Timestamped<PositionRow>> Rows;
+        public readonly IConnectableObservable<TrialEvent<Trial, TileLight, TrialOutcome>> Trials;
+        public double MouseX = 15;
+        readonly Subject<double> clock = new Subject<double>();
+        readonly Subject<PositionSample> positions = new Subject<PositionSample>();
+        int next;
+
+        public GatedLoop(TrialRules rules)
+        {
+            var ruled = new BehaviorSubject<TrialRules>(rules);
+            Rows = new StartZone().Process(positions, new BehaviorSubject<TileMap>(Map()), ruled).Publish();
+            Trials = new RunTrials().Process(ruled, clock, Left, Right, new StartGate().Process(Rows, ruled), positions, () => false).Publish();
+            Trials.Subscribe(Events.Add, e => { throw e; });
+        }
+
+        public void Connect()
+        {
+            Rows.Connect();
+            Trials.Connect();
+        }
+
+        /// <summary>The Harp time of the last tick given.</summary>
+        public double Now { get { return (next - 1) / 1000.0; } }
+
+        /// <summary>The next ms: its frame if one is due, then its tick.</summary>
+        public void Step()
+        {
+            if (next % FrameMs == 0) positions.OnNext(At(next / 1000.0, MouseX, !double.IsNaN(MouseX)));
+            clock.OnNext(next++ / 1000.0);
+        }
+
+        public void To(double seconds)
+        {
+            while (next <= (int)Math.Round(seconds * 1000)) Step();
+        }
+
+        public List<TrialEvent<Trial, TileLight, TrialOutcome>> Of(TrialEventKind kind)
+        {
+            return Events.Where(e => e.Kind == kind).ToList();
+        }
+    }
+
+    // Left trials start in tile02, right ones in tile01, each after 0.2 s there; the interval 5 ms, under one camera frame; no
+    // lick quiet wait.
+    static readonly string[] TwoZones =
+    {
+        @"set: \{ target: left, ", "set: { target: left, startZone.tile: [tile02], ",
+        @"set: \{ target: right, ", "set: { target: right, startZone.tile: [tile01], ",
+        @"itiMinSeconds: \[3.0\]", "itiMinSeconds: [0.005]", @"itiMaxSeconds: \[3.5\]", "itiMaxSeconds: [0.005]",
+        @"lickQuietSeconds: \[1.0\]", "lickQuietSeconds: [0.0]",
+    };
+
+    static double ZoneX(Trial trial)
+    {
+        return trial.startZoneTile == "tile01" ? 5 : 15;
+    }
+
+    [TestMethod]
+    public void ANewStartZoneHoldsItsTrialUntilTheMouseHasDwelt()
+    {
+        // Each trial answered at its target just after a camera frame, so the next trial, 5 ms later, comes before the next frame.
+        // A trial whose start zone differs from the last one's must wait for the mouse to dwell in its own, not start on the gate
+        // the last zone left open (audit 2026-12-17, task finding 10).
+        var loop = new GatedLoop(Fixture.Rules(Fixture.Text(TwoZones)));
+        loop.Connect();
+        loop.Step();
+        Trial changed = null;
+        while (changed == null && loop.Now < 60)
+        {
+            var draws = loop.Of(TrialEventKind.Iti);
+            var current = draws.Last().Trial;
+            if (draws.Count > 1 && draws[draws.Count - 2].Trial.startZoneTile != current.startZoneTile)
+            {
+                changed = current;
+                break;
+            }
+            loop.MouseX = ZoneX(current);
+            var start = loop.Of(TrialEventKind.Start).LastOrDefault();
+            if (start != null && start.Trial == current && loop.Now >= start.Seconds + 0.5 && (int)Math.Round(loop.Now * 1000) % GatedLoop.FrameMs == 1)
+            {
+                var spout = current.target == TargetWords.Left ? loop.Left : loop.Right;
+                spout.OnNext(true);
+                spout.OnNext(false);
+                continue;
+            }
+            loop.Step();
+        }
+        Assert.IsNotNull(changed, "a trial with the other start zone was drawn");
+        var drawnAt = loop.Now;
+        loop.To(drawnAt + 1);
+        Assert.IsFalse(loop.Of(TrialEventKind.Start).Any(e => e.Trial == changed), "no start with the mouse still in the last trial's zone");
+        loop.MouseX = ZoneX(changed);
+        var firstInside = Math.Ceiling((Math.Round(loop.Now * 1000) + 1) / GatedLoop.FrameMs) * GatedLoop.FrameMs / 1000.0;
+        loop.To(drawnAt + 2);
+        var started = loop.Of(TrialEventKind.Start).Single(e => e.Trial == changed);
+        Assert.IsTrue(started.Seconds >= firstInside + changed.startZoneDwellSeconds - 1e-9, "started at " + started.Seconds + ", in its zone from " + firstInside);
+    }
+
+    [TestMethod]
+    public void EveryTrialOfAStageWithNoStartZoneStartsWithoutWaiting()
+    {
+        // Every trial at the end of its interval, the first and each after it, with the mouse nowhere to be found.
+        var loop = new GatedLoop(Fixture.Rules(Fixture.Text(@"tile: \[tile17\]", "tile: [null]", @"itiMinSeconds: \[3.0\]", "itiMinSeconds: [0.005]",
+            @"itiMaxSeconds: \[3.5\]", "itiMaxSeconds: [0.005]", @"lickQuietSeconds: \[1.0\]", "lickQuietSeconds: [0.0]")));
+        loop.MouseX = double.NaN;
+        loop.Connect();
+        while (loop.Of(TrialEventKind.Outcome).Count < 4 && loop.Now < 30)
+        {
+            var start = loop.Of(TrialEventKind.Start).LastOrDefault();
+            if (start != null && loop.Of(TrialEventKind.Outcome).All(o => o.Trial != start.Trial) && loop.Now >= start.Seconds + 0.5)
+            {
+                var spout = start.Trial.target == TargetWords.Left ? loop.Left : loop.Right;
+                spout.OnNext(true);
+                spout.OnNext(false);
+            }
+            loop.Step();
+        }
+        var rows = loop.Of(TrialEventKind.Outcome).Select(o => o.Outcome.Row.Value).ToList();
+        Assert.AreEqual(4, rows.Count);
+        foreach (var row in rows) Assert.AreEqual(0, row.quietWaitSeconds, 1e-9, "trial " + row.trialNumber + " waited");
     }
 }
 
@@ -650,7 +788,8 @@ public class LivePositionTests
         var map = new Subject<TileMap>();
         var layout = new Subject<ArenaLayout>();
         var live = new List<LivePosition>();
-        new LivePositions().Process(rows, map, layout).Subscribe(live.Add);
+        var trials = new Subject<TrialEvent<Trial, TileLight, TrialOutcome>>();
+        new LivePositions().Process(rows, map, layout, trials).Subscribe(live.Add);
         Func<double, double, bool, bool, Timestamped<PositionRow>> row = (t, x, found, inZone) => Timestamped.Create(new PositionRow
         {
             xPixels = found ? x : double.NaN, yPixels = found ? 5 : double.NaN, found = found, inStartZone = inZone,
@@ -658,6 +797,7 @@ public class LivePositionTests
         rows.OnNext(row(0.0, 15, true, false));
         Assert.AreEqual("", live[0].mouseTile, "no map yet: no tile");
         Assert.IsTrue(double.IsNaN(live[0].mouseXCm));
+        Assert.IsTrue(double.IsNaN(live[0].startWaitSeconds), "no trial: no start wait");
         var mapped = Mapped();
         map.OnNext(mapped);
         layout.OnNext(new ArenaLayout("tile01,tile02,tile03", "left,right", Centres(mapped)));
@@ -676,6 +816,73 @@ public class LivePositionTests
         Assert.AreEqual("", live[5].mouseTile);
         Assert.IsTrue(double.IsNaN(live[5].mouseXCm) && double.IsNaN(live[5].mouseYCm), "not found: NaN");
         CollectionAssert.AreEqual(LivePosition.Metrics.Split(','), typeof(LivePosition).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance).Select(f => f.Name).ToArray(), "every public field is a metric");
-        Assert.ThrowsException<InvalidOperationException>(() => new LivePositions { IntervalSeconds = 0 }.Process(rows, map, layout).Subscribe());
+        Assert.ThrowsException<InvalidOperationException>(() => new LivePositions { IntervalSeconds = 0 }.Process(rows, map, layout, trials).Subscribe());
+    }
+
+    [TestMethod]
+    public void TheStartWaitCountsFromTheIntervalsEndUntilTheTrialStarts()
+    {
+        // tile02 the start tile, dwell 0.2 s; the interval fixed at 1 s; a lick quiet wait of 0.5 s, held only where a test licks.
+        // The mouse waits in tile01 to 2 s, then goes into tile02; right trials have no start zone.
+        var rules = Fixture.Rules(Fixture.Text(@"tile: \[tile17\]", "tile: [tile02]", @"itiMinSeconds: \[3.0\]", "itiMinSeconds: [1.0]",
+            @"itiMaxSeconds: \[3.5\]", "itiMaxSeconds: [1.0]", @"lickQuietSeconds: \[1.0\]", "lickQuietSeconds: [0.5]",
+            @"set: \{ target: right, ", "set: { target: right, startZone.tile: [null], "));
+        var loop = new StartZoneTests.GatedLoop(rules);
+        var live = new List<LivePosition>();
+        new LivePositions { IntervalSeconds = 0.001 }.Process(loop.Rows, new BehaviorSubject<TileMap>(StartZoneTests.Map()), new Subject<ArenaLayout>(), loop.Trials).Subscribe(live.Add);
+        loop.MouseX = 5;
+        loop.Connect();
+        Func<double, LivePosition> at = t => { loop.To(t); return live.Last(); };
+        Assert.IsTrue(double.IsNaN(at(0.99).startWaitSeconds), "in the interval: no wait");
+        var trial = loop.Of(TrialEventKind.Iti).Single().Trial;
+        Assert.AreEqual("tile02", trial.startZoneTile, "rngSeed 1 draws a left trial first");
+        Assert.AreEqual(0.5, at(1.5).startWaitSeconds, 1e-9, "0.5 s past the interval's end, the mouse out of its start zone");
+        Assert.AreEqual(0.98, at(1.98).startWaitSeconds, 1e-9);
+        loop.MouseX = 15;
+        var waited = at(2.19).startWaitSeconds;
+        Assert.AreEqual(1.19, waited, 1e-9, "dwelling, not yet started");
+        var start = loop.Of(TrialEventKind.Start).SingleOrDefault();
+        Assert.IsNull(start);
+        Assert.IsTrue(double.IsNaN(at(2.25).startWaitSeconds), "started: no wait");
+        start = loop.Of(TrialEventKind.Start).Single();
+        Assert.AreEqual(2.219, start.Seconds, 1e-9, "0.2 s inside from the 2.01 s frame: the 2.22 s frame, which comes at the loop's 2.219 s tick");
+        loop.To(start.Seconds + 0.6);
+        (trial.target == TargetWords.Left ? loop.Left : loop.Right).OnNext(true);
+        loop.To(start.Seconds + 0.61);
+        var row = loop.Of(TrialEventKind.Outcome).Single().Outcome.Row.Value;
+        Assert.AreEqual(1.219, row.quietWaitSeconds, 1e-9, "the recorded wait is the live one at the start");
+        // The next trials: NaN in each interval, and for one with no start zone; its startZoneTile, the metric's, empty.
+        var noZoneSeen = false;
+        while (loop.Now < 60 && !noZoneSeen)
+        {
+            var draw = loop.Of(TrialEventKind.Iti).Last();
+            loop.MouseX = 15;
+            loop.To(draw.Seconds + 0.9);
+            Assert.IsTrue(double.IsNaN(live.Last().startWaitSeconds), "in trial " + draw.Trial.trialNumber + "'s interval");
+            if (draw.Trial.startZoneTile == "")
+            {
+                loop.Left.OnNext(true);
+                loop.Left.OnNext(false);
+                Assert.IsTrue(double.IsNaN(at(draw.Seconds + 1.2).startWaitSeconds), "no start zone: no start wait");
+            }
+            loop.To(draw.Seconds + 1.5);
+            var started = loop.Of(TrialEventKind.Start).Last();
+            Assert.AreSame(draw.Trial, started.Trial, "started once the interval ended with the mouse in tile02");
+            if (draw.Trial.startZoneTile == "")
+            {
+                // Held 0.4 s past its interval by a lick 0.1 s before its end: a wait, but none for a start zone.
+                noZoneSeen = true;
+                Assert.AreEqual(draw.Seconds + 1.4, started.Seconds, 1e-9, "no start zone: once the spouts have rested 0.5 s");
+            }
+            loop.To(started.Seconds + 0.6);
+            var spout = draw.Trial.target == TargetWords.Left ? loop.Left : loop.Right;
+            spout.OnNext(true);
+            spout.OnNext(false);
+            loop.Step();
+        }
+        Assert.IsTrue(noZoneSeen, "a trial with no start zone was drawn");
+        // The startZoneTile metric is each Iti event's trial's (main.bonsai's Status): its start tile, empty with none.
+        Assert.IsTrue(loop.Of(TrialEventKind.Iti).All(e => e.Trial.startZoneTile == (e.Trial.target == TargetWords.Left ? "tile02" : "")));
+        Assert.IsTrue(live.Where(l => !double.IsNaN(l.startWaitSeconds)).All(l => l.startWaitSeconds >= 0));
     }
 }
