@@ -7,7 +7,6 @@ from pathlib import Path
 from coen_rigs.rigs import workflow_checks
 from coen_rigs.rigs import workflow_lint as lint
 
-
 ROOT = Path(__file__).parents[1]
 W = "{https://bonsai-rx.org/2018/workflow}"
 XSI = "{http://www.w3.org/2001/XMLSchema-instance}type"
@@ -147,7 +146,7 @@ def test_rewards_follow_the_board_s_answer_with_no_penalty_sound():
 
 def test_the_metrics_are_the_view_s():
     names = {c.findtext(CONTROL + "Name") for c in MAIN.iter(W + "Combinator") if c.get(XSI) == "orcl:ReportMetric"}
-    shared, live = [c for c in MAIN.iter(W + "Combinator") if c.get(XSI) == "orcl:ReportTrialMetrics"]
+    shared, _live = [c for c in MAIN.iter(W + "Combinator") if c.get(XSI) == "orcl:ReportTrialMetrics"]
     assert shared.findtext(CONTROL + "Members") == "trialNumber,trialType,rewardOfferedUl"
     assert names == {"target", "stimulusTile", "curriculumStage"}
     # stimulusTile is the tile lit now, from the trial events (ArenaLights), empty when none is lit.
@@ -162,8 +161,8 @@ def test_the_metrics_are_the_view_s():
 def test_the_live_position_is_every_public_field_of_live_position_a_few_times_a_second():
     # Rig Control's live panel: each public field of LivePosition is a metric of its name, so adding one is a field and a name.
     source = (ROOT / "src" / "TaskLogic" / "LivePosition.cs").read_text(encoding="utf-8")
-    body = re.search(r"public class LivePosition\s*\{(.*?)\n\}", source, re.S).group(1)
-    fields = re.findall(r"^\s{4}public (?:string|double|bool|int) (\w+)", body, re.M)
+    body = re.search(r"public class LivePosition\s*\{(.*?)\n\}", source, re.DOTALL).group(1)
+    fields = re.findall(r"^\s{4}public (?:string|double|bool|int) (\w+)", body, re.MULTILINE)
     assert fields == ["mouseTile", "mouseXCm", "mouseYCm", "inStartZone"]
     assert re.search(r'Metrics = "([^"]+)"', body).group(1) == ",".join(fields)
     nodes, edges = _scope("Status")

@@ -2,7 +2,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Literal
 
 # Integers are int: coen_rigs' Int carries its own range, which drops a Field's ge or gt.
-from coen_rigs.core.base import Bool, Double, String
+from coen_rigs.core.base import Double, String
 from coen_rigs.core.task import (
     MAX_REWARD_UL,
     MUTE,
@@ -11,7 +11,6 @@ from coen_rigs.core.task import (
     Many,
     Penalty,
     ResponseWindow,
-    Reward as CoreReward,
     StimulusTiming,
     Task,
     TaskBlock,
@@ -19,6 +18,7 @@ from coen_rigs.core.task import (
     one,
     single,
 )
+from coen_rigs.core.task import Reward as CoreReward
 from coen_rigs.trials import conditioned_task as ct
 from coen_rigs.trials.conditioned_task import MAX_WEIGHT_SUM, if_  # noqa: F401 (the tests' weight cap)
 from pydantic import ConfigDict, Field, ValidationInfo, model_validator
