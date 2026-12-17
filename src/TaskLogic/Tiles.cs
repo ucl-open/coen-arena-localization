@@ -50,7 +50,8 @@ public class ArenaLayout
     /// <summary>Gets the valves spoutTiles names a tile for (left, right).</summary>
     public IList<string> SpoutValves { get; private set; }
 
-    /// <summary>Gets each tile's centre on the arena's floor, {x, y} in cm from its lower left corner (rig.yml's xCm, yCm), for
+    /// <summary>Gets each tile's centre on the arena's floor, {x, y} in cm as the overhead camera sees it, x to the right and y down
+    /// the image, tile01 top left (rig.yml's xCm, yCm), for
     /// ArenaCoordinates; empty when the layout was given only names (CheckTaskAtGo's).</summary>
     public IDictionary<string, double[]> CentresCm { get; private set; }
 

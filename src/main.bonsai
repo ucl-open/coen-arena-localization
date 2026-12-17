@@ -145,7 +145,7 @@
             </Expression>
             <Expression xsi:type="GroupWorkflow">
               <Name>Tracking</Name>
-              <Description>The mouse in every overhead camera frame (MouseTracker: the largest blob darker, or brighter, than rig.yml's ledArena tracking.threshold, of at least tracking.minAreaPixels) as Positions, from the first frame.</Description>
+              <Description>The mouse in every overhead camera frame (MouseTracker: the largest blob darker, or brighter, than rig.yml's ledArena tracking.threshold, of at least tracking.minAreaPixels) as Positions, from the first frame; once the tile map comes, only inside the arena (the hull of every tile's zone and half a tile pitch past it).</Description>
               <Workflow>
                 <Nodes>
                   <Expression xsi:type="SubscribeSubject">
@@ -167,12 +167,16 @@
                   <Expression xsi:type="rx:PublishSubject">
                     <Name>Positions</Name>
                   </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>TileMap</Name>
+                  </Expression>
                 </Nodes>
                 <Edges>
                   <Edge From="0" To="3" Label="Source1" />
                   <Edge From="1" To="2" Label="Source1" />
-                  <Edge From="2" To="3" Label="Source2" />
+                  <Edge From="2" To="3" Label="Source3" />
                   <Edge From="3" To="4" Label="Source1" />
+                  <Edge From="5" To="3" Label="Source2" />
                 </Edges>
               </Workflow>
             </Expression>
@@ -253,7 +257,7 @@
                     <scr:Expression>Json()</scr:Expression>
                   </Expression>
                   <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Logging:LogDataSchema.bonsai">
-                    <Description>The tile map (each tile's lit and zone pixel counts, centroid and bounding box in the camera's image, and the pixel-to-cm fit's error), once the experiment folder exists: Settings\Settings_TileMap_&lt;time&gt;.json.</Description>
+                    <Description>The tile map (each tile's lit and zone pixel counts, centroid, bounding box and zone hull in the camera's image, the arena's hull and margin, and the pixel-to-cm fit and its error), once the experiment folder exists: Settings\Settings_TileMap_&lt;time&gt;.json.</Description>
                     <Name>Settings_TileMap</Name>
                   </Expression>
                 </Nodes>

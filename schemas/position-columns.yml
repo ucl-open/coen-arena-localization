@@ -13,7 +13,7 @@ frameId:
 xPixels:
   type: double
   unit: px
-  description: 'The mouse''s centroid across, in pixels from the image''s left: the centroid of the largest blob darker (or brighter) than rig.yml''s ledArena tracking.threshold; NaN when not found.'
+  description: 'The mouse''s centroid across, in pixels from the image''s left: the centroid of the largest blob darker (or brighter) than rig.yml''s ledArena tracking.threshold, searched only inside the arena once the tiles are mapped (Settings_TileMap''s arenaHullPixels: the hull of every tile''s zone and a margin past it); NaN when not found.'
 yPixels:
   type: double
   unit: px
@@ -24,7 +24,7 @@ areaPixels:
   description: The blob's area in pixels; 0 when not found.
 found:
   type: bool
-  description: True when the largest blob had at least rig.yml's ledArena tracking.minAreaPixels.
+  description: True when the largest blob, inside the arena once the tiles are mapped, had at least rig.yml's ledArena tracking.minAreaPixels.
 inStartZone:
   type: bool
   description: 'True when the start gate was open after this frame: the mouse found inside the current trial''s startZone.tile (by the tile map, Settings_TileMap) in every frame for its startZone.dwellSeconds. False before the tile map and the first trial, while the trial has no start zone (startZone.tile null: the trial starts wherever the mouse is), and from the frame the mouse leaves or is lost.'

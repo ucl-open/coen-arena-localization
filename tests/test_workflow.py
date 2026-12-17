@@ -117,7 +117,9 @@ def test_the_start_gate_and_positions_come_from_the_tracker():
     assert records.findtext(W + "TrialColumns") == r"schemas\trial-columns.yml"
     nodes, edges = _scope("Tracking")
     (tracker,) = [i for i, n in enumerate(nodes) if _kind(n) == "ext:MouseTracker"]
-    (mapping,) = [a for a, b, label in edges if b == tracker and label == "Source2"]
+    # The frames, then the tile map that confines the search to the arena; the rig's tracking settings mapped last.
+    assert {k: v for k, v in _into(nodes, edges, tracker).items() if k != "Source3"} == {"Source1": "Camera-Overhead.Data", "Source2": "TileMap"}
+    (mapping,) = [a for a, b, label in edges if b == tracker and label == "Source3"]
     assert {p.get("Name"): p.get("Selector") for p in nodes[mapping].iter(W + "Property")} == {
         "Threshold": "Settings.Tracking.Threshold", "MouseIsDark": "Settings.Tracking.MouseIsDark", "MinAreaPixels": "Settings.Tracking.MinAreaPixels"}
 

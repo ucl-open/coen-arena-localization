@@ -47,15 +47,39 @@ public class ArenaCoordinates
     /// <summary>Gets each fitted tile's error, in cm: from its centre to where the fit puts its centroid.</summary>
     public IDictionary<string, double> TileErrorsCm { get; private set; }
 
-    /// <summary>Gets the fitted turn of the camera: the direction of the image's x axis on the arena's floor, in degrees
-    /// counter-clockwise from the arena's x (rig.yml's xCm), -180 to 180; 0 for a camera whose image's right is the arena's +x.</summary>
-    public double RotationDeg { get { return Math.Atan2(ay, ax) * 180 / Math.PI; } }
+    /// <summary>Gets the fitted turn of the camera, as app-rig-control's LED map gives it (led_map.py rotationDeg): the floor's +x
+    /// (rig.yml's xCm) as the image sees it, in degrees counterclockwise on screen from the image's right, -180 to 180; 0 for an
+    /// upright camera, 90 when the floor's +x points up the image.</summary>
+    public double RotationDeg
+    {
+        get
+        {
+            // The floor's +x in pixels is (by, -ay) / det, the image's y down; atan2(-y, x) of it, as led_map.py.
+            var det = ax * by - bx * ay;
+            return Math.Atan2(ay / det, by / det) * 180 / Math.PI;
+        }
+    }
 
-    /// <summary>Gets whether the fit mirrors the image: true when the image, its y running down, maps onto the arena (y up)
-    /// without the flip a camera looking straight down gives. An upright camera reads false, with RotationDeg about 0. A turn
-    /// and a mirror are both fitted with no error. A whole 5 x 5 arena wired end to end reversed is a half turn, not a mirror:
-    /// it reads false here and RotationDeg about 180, as a camera turned round does, so only the arena preflight tells them apart.</summary>
-    public bool Mirrored { get { return ax * by - bx * ay > 0; } }
+    /// <summary>Gets whether the fit mirrors the image, as app-rig-control's LED map gives it (led_map.py mirrored). The floor's cm
+    /// are as the overhead camera sees it: xCm grows to the right and yCm down the image (tile01, xCm 5 and yCm 5, top left), so
+    /// an upright camera keeps the image's handedness and reads false, with RotationDeg about 0. A turn and a mirror are both
+    /// fitted with no error. A whole 5 x 5 arena wired end to end reversed is a half turn, not a mirror: it reads false here and
+    /// RotationDeg about 180, as a camera turned round does, so only the arena preflight tells them apart.</summary>
+    public bool Mirrored { get { return ax * by - bx * ay < 0; } }
+
+    /// <summary>Gets the fit as Settings_TileMap's fitPixelToCm: xCm and yCm each as [offset, per x pixel, per y pixel], so
+    /// xCm = offset + perX * x + perY * y for a point (x, y) in pixels.</summary>
+    public IDictionary<string, double[]> PixelToCm
+    {
+        get
+        {
+            return new Dictionary<string, double[]>
+            {
+                { "xCm", new[] { meanXCm - ax * meanX - bx * meanY, ax, bx } },
+                { "yCm", new[] { meanYCm - ay * meanX - by * meanY, ay, by } },
+            };
+        }
+    }
 
     /// <summary>Gets the smallest distance between two fitted tiles' centres, in cm.</summary>
     public double SmallestPitchCm { get; private set; }
@@ -132,8 +156,8 @@ public class ArenaCoordinates
 public class LivePosition
 {
     public string mouseTile = "";            // the tile the mouse is on; empty on none, before the map, or not found
-    public double mouseXCm = double.NaN;     // across the arena, in cm from its lower left corner (rig.yml's xCm); NaN when not found
-    public double mouseYCm = double.NaN;     // up the arena, in cm (rig.yml's yCm); NaN when not found
+    public double mouseXCm = double.NaN;     // in cm, growing to the right of the overhead camera's image (rig.yml's xCm); NaN when not found
+    public double mouseYCm = double.NaN;     // in cm, growing down the overhead camera's image (rig.yml's yCm); NaN when not found
     public bool inStartZone;                 // the row's inStartZone: the mouse has dwelt in the trial's start tile
 
     /// <summary>The members main.bonsai's Status reports, in order: every public field.</summary>

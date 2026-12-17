@@ -85,6 +85,45 @@ public class MouseTrackerTests
         Assert.AreEqual(6, sample.AreaPixels);
         Assert.IsTrue(sample.Found);
     }
+
+    // Two tiles, 10 pixels square and 10 apart, in a 60 x 30 frame: the arena is their hull (x 10 to 29, y 10 to 19) and half
+    // the pitch past it, 5 pixels.
+    static TileMap TwoTiles()
+    {
+        var labels = new LitLabels(60, 30);
+        for (int tile = 0; tile < 2; tile++)
+        {
+            int stride;
+            var lit = Frame.Make(60, 30, 0, out stride);
+            Frame.Fill(lit, stride, 10 + 10 * tile, 10, 10, 10, 255);
+            labels.Add(LitRegion.Above(lit, 60, 30, stride, 128), tile + 1);
+        }
+        return new TileMap(new[] { "tile01", "tile02" }, labels);
+    }
+
+    [TestMethod]
+    public void OnceMappedOnlyTheArenaIsSearched()
+    {
+        var map = TwoTiles();
+        Assert.AreEqual(5, map.ArenaMarginPixels, 1e-9, "half the 10 pixel pitch");
+        Assert.IsTrue(map.InArena(5, 15) && map.InArena(34, 15) && map.InArena(20, 24) && map.InArena(7, 7) && map.InArena(20, 15));
+        Assert.IsFalse(map.InArena(4, 15) || map.InArena(35, 15) || map.InArena(6, 6), "past the margin, and past it at a corner, rounded");
+        var tracker = new MouseTracker { Threshold = 50, MouseIsDark = true, MinAreaPixels = 5 };
+        int stride;
+        var frame = Frame.Make(60, 30, 200, out stride);
+        Frame.Fill(frame, stride, 7, 11, 5, 3, 10);    // the mouse at the edge tile, over its left edge: 15 pixels, centroid (9, 12)
+        Frame.Fill(frame, stride, 45, 2, 8, 8, 10);    // a larger dark object outside the arena (a spout mount, the bench)
+        var before = tracker.Sample(frame, 60, 30, stride, 0, 0);
+        Assert.AreEqual(64, before.AreaPixels, "no map yet: the whole frame, as before");
+        var after = tracker.Sample(frame, 60, 30, stride, 0, 0, map);
+        Assert.AreEqual(15, after.AreaPixels, "the mouse, whole, though it reaches past the tile");
+        Assert.AreEqual(9.0, after.XPixels, 1e-9);
+        Assert.AreEqual(12.0, after.YPixels, 1e-9);
+        Frame.Fill(frame, stride, 7, 11, 5, 3, 200);
+        Assert.IsFalse(tracker.Sample(frame, 60, 30, stride, 0, 0, map).Found, "only the object outside: no mouse");
+        var small = Frame.Make(50, 30, 200, out stride);
+        StringAssert.Contains(Assert.ThrowsException<InvalidOperationException>(() => tracker.Sample(small, 50, 30, stride, 0, 0, map)).Message, "the tile map's is 60x30");
+    }
 }
 
 [TestClass]
@@ -177,7 +216,7 @@ public class TileMapperTests
             int left = 2 + 10 * (i % 3), top = 2 + 10 * (i / 3);
             var name = string.Format("tile{0:00}", i + 1);
             paint.Add(name, (f, s) => Frame.Fill(f, s, left, top, 6, 6, 250));
-            centres.Add(name, new[] { (left + 2.5) / 2, 20 - (top + 2.5) / 2 });
+            centres.Add(name, new[] { (left + 2.5) / 2, (top + 2.5) / 2 });   // xCm right, yCm down the image, tile01 top left
         }
         var map = MapWith(34, 34, paint, centres);
         Assert.AreEqual(0, map.Coordinates.RmsErrorCm, 1e-9);
@@ -186,7 +225,27 @@ public class TileMapperTests
         Assert.AreEqual(2.5, (double)json["fitMaxErrorAllowedCm"], 1e-9, "half the 5 cm pitch");
         Assert.AreEqual(0, (double)json["tiles"][4]["fitErrorCm"], 1e-9);
         Assert.AreEqual(0, (double)json["cameraRotationDeg"], 1e-9);
-        Assert.IsFalse((bool)json["mirrored"]);
+        Assert.IsFalse((bool)json["mirrored"], "an upright camera, as app-rig-control's led_map.py reads it");
+        // The saved zone hulls and fit rebuild each pixel's tile and each point's cm.
+        var hulls = map.Tiles.Select((t, i) => json["tiles"][i]["zoneHullPixels"].ToObject<int[][]>()).ToList();
+        for (int y = 0; y < 34; y++)
+        {
+            for (int x = 0; x < 34; x++)
+            {
+                var inside = hulls.Select((h, i) => InHull(h, x, y) ? map.Tiles[i] : null).Where(t => t != null).ToList();
+                Assert.AreEqual(map.TileAt(x, y), inside.SingleOrDefault() ?? "", "pixel (" + x + ", " + y + ")");
+            }
+        }
+        var fit = json["fitPixelToCm"];
+        foreach (var point in new[] { new[] { 0.0, 0.0 }, new[] { 17.3, 5.2 }, new[] { 33.0, 29.5 } })
+        {
+            double xCm, yCm;
+            map.Coordinates.ToCm(point[0], point[1], out xCm, out yCm);
+            Assert.AreEqual(xCm, (double)fit["xCm"][0] + (double)fit["xCm"][1] * point[0] + (double)fit["xCm"][2] * point[1], 1e-9);
+            Assert.AreEqual(yCm, (double)fit["yCm"][0] + (double)fit["yCm"][1] * point[0] + (double)fit["yCm"][2] * point[1], 1e-9);
+        }
+        Assert.AreEqual(5, (double)json["arenaMarginPixels"], 1e-9, "half the 10 pixel pitch");
+        Assert.IsTrue(json["arenaHullPixels"].ToObject<int[][]>().Length >= 4);
         // tile05 and tile06 swapped in rig.yml: each maps cleanly, but sits a pitch from its centre.
         var swapped = new Dictionary<string, double[]>(centres);
         swapped["tile05"] = centres["tile06"];
@@ -195,6 +254,21 @@ public class TileMapperTests
         StringAssert.Contains(e.Message, "TileMapper: the tile map does not match rig.yml's ledArena.main tile centres");
         StringAssert.Matches(e.Message, new System.Text.RegularExpressions.Regex(@"tile0[56] is \d\.\d cm, tile0[56] is \d\.\d cm from where the camera's fit puts them, more than 2\.5 cm"));
         StringAssert.Contains(e.Message, "Run the arena preflight, whose tile check names swapped tiles");
+    }
+
+    // Whether the pixel is on or inside the convex polygon (vertices in turn, either way round).
+    static bool InHull(int[][] hull, int x, int y)
+    {
+        if (hull.Length < 3) return hull.Any(p => p[0] == x && p[1] == y);
+        int below = 0, above = 0;
+        for (int k = 0; k < hull.Length; k++)
+        {
+            int[] a = hull[k], b = hull[(k + 1) % hull.Length];
+            long cross = (long)(b[0] - a[0]) * (y - a[1]) - (long)(b[1] - a[1]) * (x - a[0]);
+            if (cross < 0) below++;
+            if (cross > 0) above++;
+        }
+        return below == 0 || above == 0;
     }
 
     // The map of tiles lit in the dictionary's order on a width x height floor of 10, each lit tile drawn by its painter at 250.
@@ -299,7 +373,7 @@ public class TileMapperTests
         };
         Action<byte[], int> square = (f, s) => Frame.Fill(f, s, 64, 0, 30, 30, 250);
         var e = Assert.ThrowsException<InvalidOperationException>(() => MapWith(96, 30, tiles(square), null, (f, s) => Frame.Fill(f, s, 47, 0, 17, 30, 250)));
-        StringAssert.Contains(e.Message, "TileMapper: tile02 (450 zone pixels) is under 70% of the median tile's zone (900 pixels)");
+        StringAssert.Contains(e.Message, "TileMapper: tile02 (450 zone pixels) is under 70% of the median tile's zone (900 pixels): something covered the tile's edge while it was lit (the mouse or a hand)");
         // Slightly unequal tiles (900, 870 with a one-pixel patch on its edge, and 784 zone pixels) map.
         var map = MapWith(96, 30, tiles((f, s) => Frame.Fill(f, s, 65, 1, 28, 28, 250)), null, (f, s) => Frame.Fill(f, s, 32, 0, 1, 30, 250));
         Assert.AreEqual(784, map.Region("tile03").ZonePixelCount);
@@ -469,10 +543,23 @@ public class LivePositionTests
         return new TileMap(new[] { "tile01", "tile02", "tile03" }, labels);
     }
 
-    // A camera 2 px to the cm, its image's y running down from the arena's top at 40 cm, its left at 3 cm.
+    // An upright camera 2 px to the cm, the image's top left at 3 cm, 4 cm: xCm grows to the right and yCm down the image.
     static double[] Cm(double x, double y)
     {
-        return new[] { 3 + x / 2, 40 - y / 2 };
+        return new[] { 3 + x / 2, 4 + y / 2 };
+    }
+
+    // rig.yml's centres seen by a camera 2 px to the cm, turned deg counterclockwise on screen (the image's y down), the floor
+    // flipped left to right first when flipped: pixel offset = R F (cm offset), R = [[c, s], [-s, c]], so cm offset = F R^-1 (pixel offset).
+    static Dictionary<string, double[]> Seen(TileMap map, double deg, bool flipped)
+    {
+        double c = Math.Cos(deg * Math.PI / 180), s = Math.Sin(deg * Math.PI / 180);
+        return map.Tiles.ToDictionary(t => t, t =>
+        {
+            double dx = (map.Region(t).CentroidX - 15) / 2, dy = (map.Region(t).CentroidY - 5) / 2;
+            double u = c * dx - s * dy, v = s * dx + c * dy;
+            return new[] { 25 + (flipped ? -u : u), 25 + v };
+        });
     }
 
     static Dictionary<string, double[]> Centres(TileMap map)
@@ -490,17 +577,31 @@ public class LivePositionTests
         double x, y;
         fit.ToCm(17, 9, out x, out y);
         Assert.AreEqual(Cm(17, 9)[0], x, 1e-9);
-        Assert.AreEqual(Cm(17, 9)[1], y, 1e-9, "y up the arena, down the image");
-        Assert.AreEqual(0, fit.RotationDeg, 1e-9, "the image's right is the arena's +x");
-        Assert.IsFalse(fit.Mirrored, "the image's y running down is a camera looking down, not a mirror");
-        // A camera turned 90 degrees, a vertically flipped image (a mirror) and an arena wired end to end reversed (each tile
-        // where the tile opposite it through the arena's centre is, a half turn on a 5 x 5 arena): each fitted with no error.
-        var turned = ArenaCoordinates.Fit(map, map.Tiles.ToDictionary(t => t, t => new[] { map.Region(t).CentroidY / 2, map.Region(t).CentroidX / 2 }));
-        Assert.AreEqual(90, turned.RotationDeg, 1e-9);
-        Assert.IsFalse(turned.Mirrored);
-        var flipped = ArenaCoordinates.Fit(map, map.Tiles.ToDictionary(t => t, t => new[] { 3 + map.Region(t).CentroidX / 2, map.Region(t).CentroidY / 2 }));
+        Assert.AreEqual(Cm(17, 9)[1], y, 1e-9, "yCm down the image");
+        Assert.AreEqual(0, fit.RotationDeg, 1e-9, "upright: the image's right is the floor's +x");
+        Assert.IsFalse(fit.Mirrored, "upright: not mirrored, as app-rig-control's led_map.py reads it");
+        // Each camera against app-rig-control's led_map.py, worked by hand: floor_x = J^-1 (1, 0), the floor's +x in pixels,
+        // rotationDeg = atan2(-floor_x.y, floor_x.x), mirrored = det J < 0. Turned 30, J = R^-1 / 2, floor_x = 2 (cos 30, -sin 30):
+        // atan2(sin 30, cos 30) = 30, det 1/4. Flipped then turned 30, J = F R^-1 / 2, floor_x = 2 (-cos 30, sin 30):
+        // atan2(-sin 30, -cos 30) = -150, det -1/4.
+        foreach (var camera in new[] { new { Deg = 0.0, Flipped = false, Rotation = 0.0, Mirrored = false }, new { Deg = 30.0, Flipped = false, Rotation = 30.0, Mirrored = false },
+            new { Deg = 90.0, Flipped = false, Rotation = 90.0, Mirrored = false }, new { Deg = -90.0, Flipped = false, Rotation = -90.0, Mirrored = false },
+            new { Deg = 180.0, Flipped = false, Rotation = 180.0, Mirrored = false }, new { Deg = 0.0, Flipped = true, Rotation = 180.0, Mirrored = true },
+            new { Deg = 30.0, Flipped = true, Rotation = -150.0, Mirrored = true } })
+        {
+            var seen = ArenaCoordinates.Fit(map, Seen(map, camera.Deg, camera.Flipped));
+            var what = (camera.Flipped ? "flipped, " : "") + "turned " + camera.Deg;
+            Assert.AreEqual(0, seen.RmsErrorCm, 1e-9, what);
+            Assert.AreEqual(0, Math.IEEERemainder(seen.RotationDeg - camera.Rotation, 360), 1e-6, what + ": " + seen.RotationDeg);
+            Assert.AreEqual(camera.Mirrored, seen.Mirrored, what);
+        }
+        // An image flipped top to bottom (yCm up the image, tile01 bottom left) is mirrored, with no turn.
+        var flipped = ArenaCoordinates.Fit(map, map.Tiles.ToDictionary(t => t, t => new[] { 3 + map.Region(t).CentroidX / 2, 40 - map.Region(t).CentroidY / 2 }));
         Assert.AreEqual(0, flipped.RmsErrorCm, 1e-9);
         Assert.IsTrue(flipped.Mirrored);
+        Assert.AreEqual(0, flipped.RotationDeg, 1e-9);
+        // An arena wired end to end reversed (each tile where the tile opposite it through the arena's centre is, a half turn
+        // on a 5 x 5 arena) fits with no error as a camera turned round.
         var reversed = ArenaCoordinates.Fit(map, map.Tiles.ToDictionary(t => t, t => new[] { 50 - Cm(map.Region(t).CentroidX, map.Region(t).CentroidY)[0], 50 - Cm(map.Region(t).CentroidX, map.Region(t).CentroidY)[1] }));
         Assert.AreEqual(0, reversed.RmsErrorCm, 1e-9);
         Assert.AreEqual(180, Math.Abs(reversed.RotationDeg), 1e-6, "a half turn, as a camera turned round reads");
