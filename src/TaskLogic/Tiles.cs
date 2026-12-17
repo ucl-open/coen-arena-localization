@@ -60,6 +60,30 @@ public class ArenaLayout
     /// <summary>Gets the spout valves as one comma-separated list, for CheckTaskAtGo's SpoutValves.</summary>
     public string SpoutValveList { get { return string.Join(",", SpoutValves); } }
 
+    /// <summary>Gets each tile's centre as name:xCm:yCm, comma separated, for TileMapper's TileCentres (ParseCentres reads it).</summary>
+    public string CentreList
+    {
+        get { return string.Join(",", CentresCm.Select(c => string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}:{1:R}:{2:R}", c.Key, c.Value[0], c.Value[1]))); }
+    }
+
+    /// <summary>The centres in a CentreList's text (name:xCm:yCm, comma separated; a name may hold a colon); empty for blank.
+    /// Throws naming an entry that does not read.</summary>
+    public static IDictionary<string, double[]> ParseCentres(string list)
+    {
+        var centres = new Dictionary<string, double[]>();
+        foreach (var entry in TileNames.Split(list))
+        {
+            var parts = entry.Split(':');
+            double x, y;
+            var styles = System.Globalization.NumberStyles.Float;
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            if (parts.Length < 3 || !double.TryParse(parts[parts.Length - 2], styles, culture, out x) || !double.TryParse(parts[parts.Length - 1], styles, culture, out y))
+                throw new InvalidOperationException("The tile centre '" + entry + "' is not name:xCm:yCm.");
+            centres[string.Join(":", parts.Take(parts.Length - 2))] = new[] { x, y };
+        }
+        return centres;
+    }
+
     /// <summary>Why <paramref name="tile"/> at <paramref name="path"/> cannot be lit on this rig, or null.</summary>
     public string TileProblem(string path, string tile)
     {

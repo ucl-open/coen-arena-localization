@@ -166,10 +166,39 @@ public class TileMapperTests
         StringAssert.Contains(e.Message, "tile02 lights pixels tile01 already took");
     }
 
-    // The map of tiles lit in the dictionary's order on a width x height floor of 10, each lit tile drawn by its painter at 250.
-    static TileMap MapWith(int width, int height, Dictionary<string, Action<byte[], int>> paint)
+    [TestMethod]
+    public void TwoTilesSwappedInRigYmlStopTheMappingNamingThemAndTheFitIsLogged()
     {
-        var mapping = new TileMapping(paint.Keys.ToList(), 100, 1);
+        // A 3 x 3 arena, tiles 10 pixels apart, the camera 2 pixels to the cm: rig.yml's centres 5 cm apart.
+        var paint = new Dictionary<string, Action<byte[], int>>();
+        var centres = new Dictionary<string, double[]>();
+        for (int i = 0; i < 9; i++)
+        {
+            int left = 2 + 10 * (i % 3), top = 2 + 10 * (i / 3);
+            var name = string.Format("tile{0:00}", i + 1);
+            paint.Add(name, (f, s) => Frame.Fill(f, s, left, top, 6, 6, 250));
+            centres.Add(name, new[] { (left + 2.5) / 2, 20 - (top + 2.5) / 2 });
+        }
+        var map = MapWith(34, 34, paint, centres);
+        Assert.AreEqual(0, map.Coordinates.RmsErrorCm, 1e-9);
+        var json = Newtonsoft.Json.Linq.JObject.Parse(map.Json());
+        Assert.AreEqual(0, (double)json["fitRmsErrorCm"], 1e-9);
+        Assert.AreEqual(2.5, (double)json["fitMaxErrorAllowedCm"], 1e-9, "half the 5 cm pitch");
+        Assert.AreEqual(0, (double)json["tiles"][4]["fitErrorCm"], 1e-9);
+        // tile05 and tile06 swapped in rig.yml: each maps cleanly, but sits a pitch from its centre.
+        var swapped = new Dictionary<string, double[]>(centres);
+        swapped["tile05"] = centres["tile06"];
+        swapped["tile06"] = centres["tile05"];
+        var e = Assert.ThrowsException<InvalidOperationException>(() => MapWith(34, 34, paint, swapped));
+        StringAssert.Contains(e.Message, "TileMapper: the tile map does not match rig.yml's ledArena.main tile centres");
+        StringAssert.Matches(e.Message, new System.Text.RegularExpressions.Regex(@"tile0[56] is \d\.\d cm, tile0[56] is \d\.\d cm from where the camera's fit puts them, more than 2\.5 cm"));
+        StringAssert.Contains(e.Message, "Run the arena preflight, whose tile check names swapped tiles");
+    }
+
+    // The map of tiles lit in the dictionary's order on a width x height floor of 10, each lit tile drawn by its painter at 250.
+    static TileMap MapWith(int width, int height, Dictionary<string, Action<byte[], int>> paint, IDictionary<string, double[]> centresCm = null)
+    {
+        var mapping = new TileMapping(paint.Keys.ToList(), 100, 1, centresCm);
         var shown = TileLight.Off;
         for (int frames = 0; frames < 1000; frames++)
         {
@@ -250,12 +279,16 @@ public class TileMapperTests
         StringAssert.Contains(e.Message, "SettleFrames is unset");
         e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = " , ", Threshold = 100, SettleFrames = 2 }.Process(none).ToList().Wait());
         StringAssert.Contains(e.Message, "Tiles is unset: map it from rig.yml's ledArena tiles");
-        Assert.AreEqual(0, new TileMapper { Tiles = "tile01", Threshold = 100, SettleFrames = 2 }.Process(none).ToList().Wait().Count);
+        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", Threshold = 100, SettleFrames = 2 }.Process(none).ToList().Wait());
+        StringAssert.Contains(e.Message, "TileCentres is unset");
+        Assert.AreEqual(0, new TileMapper { Tiles = "tile01", Threshold = 100, SettleFrames = 2, TileCentres = "tile01:0:0" }.Process(none).ToList().Wait().Count);
         // Whatever rig.yml names its tiles, in its order: 30 of them here, none of the old tile01 to tile25 pattern.
         var names = Enumerable.Range(0, 30).Select(i => "floor-" + (char)('a' + i % 26) + i).ToArray();
         var commands = new List<string>();
-        var pixels = names.Select((t, i) => new { t, i }).ToDictionary(x => x.t, x => new[] { x.i, 0, 1, 1 });
-        var map = Run(new TileMapper { Tiles = string.Join(", ", names), Threshold = 100, SettleFrames = 1 }.Create(), pixels, commands).Last().Map;
+        var pixels = names.Select((t, i) => new { t, i }).ToDictionary(x => x.t, x => new[] { x.i % 15 * 2, x.i / 15 * 2, 1, 1 });
+        var centres = new ArenaLayout(string.Join(",", names), "left", pixels.ToDictionary(p => p.Key, p => new double[] { p.Value[0], p.Value[1] })).CentreList;
+        var map = Run(new TileMapper { Tiles = string.Join(", ", names), Threshold = 100, SettleFrames = 1, TileCentres = centres }.Create(), pixels, commands).Last().Map;
+        Assert.AreEqual(0, map.Coordinates.RmsErrorCm, 1e-9, "fitted to the centres TileCentres gives");
         CollectionAssert.AreEqual(names, map.Tiles.ToArray());
         Assert.IsTrue(commands.Contains(names[29] + " (255, 255, 255)") && commands.Contains(names[0] + " (255, 255, 255)"));
         Assert.ThrowsException<ArgumentException>(() => new TileMapping(new[] { "tile01", "tile01" }, 100, 1));

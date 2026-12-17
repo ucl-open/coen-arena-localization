@@ -30,11 +30,40 @@ public class ArenaCoordinates
         this.by = by;
     }
 
+    /// <summary>
+    /// The most a tile's error may be, as a fraction of the smallest distance between two tile centres: past half of it, the
+    /// fit puts the tile nearer another tile's centre than its own, as two tiles swapped in rig.yml do (a swap of two
+    /// neighbours raises the RMS error only to about a quarter of the pitch on a 5 x 5 arena, so the worst tile is checked,
+    /// not the RMS). A guess until the arena's real error has been seen.
+    /// </summary>
+    public const double MaxErrorPitchFraction = 0.5;
+
     /// <summary>Gets the root mean square distance, in cm, from each tile's centre to where the fit puts its centroid.</summary>
     public double RmsErrorCm { get; private set; }
 
     /// <summary>Gets how many tiles the fit used: those of the map with a centre.</summary>
     public int TileCount { get; private set; }
+
+    /// <summary>Gets each fitted tile's error, in cm: from its centre to where the fit puts its centroid.</summary>
+    public IDictionary<string, double> TileErrorsCm { get; private set; }
+
+    /// <summary>Gets the smallest distance between two fitted tiles' centres, in cm.</summary>
+    public double SmallestPitchCm { get; private set; }
+
+    /// <summary>Gets the most a tile's error may be, in cm: MaxErrorPitchFraction of SmallestPitchCm.</summary>
+    public double MaxErrorCm { get { return MaxErrorPitchFraction * SmallestPitchCm; } }
+
+    /// <summary>Why the fit says the map and rig.yml's tile centres disagree (a tile's error over MaxErrorCm), naming the worst
+    /// tiles, or null.</summary>
+    public string Problem()
+    {
+        var worst = TileErrorsCm.Where(e => e.Value > MaxErrorCm).OrderByDescending(e => e.Value).ToList();
+        if (worst.Count == 0) return null;
+        return string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "the tile map does not match rig.yml's ledArena.main tile centres (xCm, yCm): {0} from where the camera's fit puts {1}, more than {2:0.#} cm (half the smallest tile pitch, {3:0.#} cm), as when two tiles are swapped in rig.yml or wired crosswise. Run the arena preflight, whose tile check names swapped tiles",
+            string.Join(", ", worst.Take(4).Select(e => string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0} is {1:0.0} cm", e.Key, e.Value))) + (worst.Count > 4 ? " and " + (worst.Count - 4) + " more" : ""),
+            worst.Count == 1 ? "it" : "them", MaxErrorCm, SmallestPitchCm);
+    }
 
     /// <summary>The fit of <paramref name="map"/>'s tile centroids to <paramref name="centresCm"/> (each tile's {x, y} in cm);
     /// throws naming the problem when it cannot be made.</summary>
@@ -57,14 +86,26 @@ public class ArenaCoordinates
         if (!(det > 1e-9 * (sxx + syy) * (sxx + syy))) throw new InvalidOperationException("ArenaCoordinates: the mapped tiles' centroids lie in one line, so the camera's pixels cannot become cm: check the tile map (Settings_TileMap).");
         var fit = new ArenaCoordinates(mx, my, mu, mv, (syy * sxu - sxy * syu) / det, (sxx * syu - sxy * sxu) / det, (syy * sxv - sxy * syv) / det, (sxx * syv - sxy * sxv) / det);
         fit.TileCount = pairs.Count;
+        fit.TileErrorsCm = new Dictionary<string, double>();
         double squares = 0;
         foreach (var p in pairs)
         {
             double xCm, yCm;
             fit.ToCm(p.Region.CentroidX, p.Region.CentroidY, out xCm, out yCm);
-            squares += (xCm - p.Cm[0]) * (xCm - p.Cm[0]) + (yCm - p.Cm[1]) * (yCm - p.Cm[1]);
+            var square = (xCm - p.Cm[0]) * (xCm - p.Cm[0]) + (yCm - p.Cm[1]) * (yCm - p.Cm[1]);
+            fit.TileErrorsCm.Add(p.Region.Tile, Math.Sqrt(square));
+            squares += square;
         }
         fit.RmsErrorCm = Math.Sqrt(squares / pairs.Count);
+        fit.SmallestPitchCm = double.PositiveInfinity;
+        for (int i = 0; i < pairs.Count; i++)
+        {
+            for (int j = i + 1; j < pairs.Count; j++)
+            {
+                var d = Math.Sqrt((pairs[i].Cm[0] - pairs[j].Cm[0]) * (pairs[i].Cm[0] - pairs[j].Cm[0]) + (pairs[i].Cm[1] - pairs[j].Cm[1]) * (pairs[i].Cm[1] - pairs[j].Cm[1]));
+                fit.SmallestPitchCm = Math.Min(fit.SmallestPitchCm, d);
+            }
+        }
         return fit;
     }
 

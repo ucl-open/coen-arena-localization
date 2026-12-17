@@ -162,6 +162,10 @@ public class TileMap
     /// <summary>Gets the image's height, in pixels.</summary>
     public int Height { get; private set; }
 
+    /// <summary>Gets the camera's pixels as arena cm, fitted to rig.yml's tile centres as the map was finished (TileMapping);
+    /// null for a map made without centres.</summary>
+    public ArenaCoordinates Coordinates { get; internal set; }
+
     /// <summary>Gets the tiles mapped, in the order they were lit.</summary>
     public IList<string> Tiles { get { return Array.AsReadOnly(tiles); } }
 
@@ -211,7 +215,19 @@ public class TileMap
             { "centroidYPixels", r.CentroidY },
             { "boundingBox", new Dictionary<string, int> { { "left", r.Left }, { "top", r.Top }, { "right", r.Right }, { "bottom", r.Bottom } } },
         }).ToList();
-        var map = new Dictionary<string, object> { { "imageWidthPixels", Width }, { "imageHeightPixels", Height }, { "tiles", rows } };
+        var map = new Dictionary<string, object> { { "imageWidthPixels", Width }, { "imageHeightPixels", Height } };
+        if (Coordinates != null)
+        {
+            // The pixel-to-cm fit's error at the tile centres (ArenaCoordinates), each tile's beside it.
+            map.Add("fitRmsErrorCm", Coordinates.RmsErrorCm);
+            map.Add("fitMaxErrorAllowedCm", Coordinates.MaxErrorCm);
+            foreach (var row in rows)
+            {
+                double error;
+                if (Coordinates.TileErrorsCm.TryGetValue((string)row["tile"], out error)) row.Add("fitErrorCm", error);
+            }
+        }
+        map.Add("tiles", rows);
         return JsonConvert.SerializeObject(map, Formatting.Indented);
     }
 }
@@ -237,6 +253,7 @@ public class TileMapping
     readonly string[] tiles;
     readonly int threshold;
     readonly int settleFrames;
+    readonly IDictionary<string, double[]> centresCm;
     LitLabels labels;
     int width, height;
     int tile = -1;      // the tile lit (or last lit), -1 before the first
@@ -244,8 +261,11 @@ public class TileMapping
     int frames;         // frames since the last command
     bool done;
 
-    public TileMapping(IList<string> tiles, int threshold, int settleFrames)
+    /// <summary>The mapping of <paramref name="tiles"/>; with <paramref name="centresCm"/> (each tile's {x, y} in cm, rig.yml's
+    /// xCm, yCm), the finished map is fitted to them (ArenaCoordinates) and a fit that says they disagree stops the mapping.</summary>
+    public TileMapping(IList<string> tiles, int threshold, int settleFrames, IDictionary<string, double[]> centresCm = null)
     {
+        this.centresCm = centresCm;
         if (tiles == null || tiles.Count == 0) throw new ArgumentException("TileMapping: no tiles to map.");
         if (tiles.Count > 255) throw new ArgumentException("TileMapping: at most 255 tiles.");
         foreach (var t in tiles) if (!TileNames.IsName(t)) throw new ArgumentException("TileMapping: '" + t + "' is not a tile's name.");
@@ -290,7 +310,16 @@ public class TileMapping
             return new TileMapStep { Light = new TileLight(tiles[tile], 255, 255, 255) };
         }
         done = true;
-        return new TileMapStep { Map = new TileMap(tiles, labels) };
+        var map = new TileMap(tiles, labels);
+        if (centresCm != null)
+        {
+            // Before Ready: swapped tiles map cleanly but put the live cm wrong.
+            var fit = ArenaCoordinates.Fit(map, centresCm);
+            var problem = fit.Problem();
+            if (problem != null) throw new InvalidOperationException("TileMapper: " + problem + ".");
+            map.Coordinates = fit;
+        }
+        return new TileMapStep { Map = map };
     }
 
     /// <summary>
@@ -331,13 +360,18 @@ public class TileMapper
     [Description("Frames to wait after each command before the frame is read, 1 or more (rig.yml ledArena tileMapping.settleFrames); 0, unset, is refused.")]
     public int SettleFrames { get; set; }
 
+    [Description("Each tile's centre on the floor as name:xCm:yCm, separated by commas (rig.yml's ledArena tiles' xCm and yCm, ArenaLayout's CentreList); the finished map is fitted to them, and a tile the fit puts more than half the smallest tile pitch from its centre stops the mapping. Blank, unset, is refused.")]
+    public string TileCentres { get; set; }
+
     internal TileMapping Create()
     {
         if (Threshold < 0) throw new InvalidOperationException("TileMapper: Threshold is unset: map it from rig.yml's ledArena tileMapping.threshold.");
         if (SettleFrames <= 0) throw new InvalidOperationException("TileMapper: SettleFrames is unset: map it from rig.yml's ledArena tileMapping.settleFrames.");
         var names = TileNames.Split(Tiles);
         if (names.Length == 0) throw new InvalidOperationException("TileMapper: Tiles is unset: map it from rig.yml's ledArena tiles.");
-        return new TileMapping(names, Threshold, SettleFrames);
+        var centres = ArenaLayout.ParseCentres(TileCentres);
+        if (centres.Count == 0) throw new InvalidOperationException("TileMapper: TileCentres is unset: map it from ArenaLayout's CentreList (rig.yml's ledArena tiles' xCm and yCm).");
+        return new TileMapping(names, Threshold, SettleFrames, centres);
     }
 
     public IObservable<TileMapStep> Process(IObservable<Timestamped<VideoDataFrame>> source)

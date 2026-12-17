@@ -178,7 +178,7 @@
             </Expression>
             <Expression xsi:type="GroupWorkflow">
               <Name>TileMapping</Name>
-              <Description>Before Ready, once the LED arena is up (its LedArena-Main stage) and the camera sends frames: every tile off, each tile lit white in turn and its pixels above rig.yml's ledArena tileMapping.threshold taken after tileMapping.settleFrames frames (TileMapper, the tiles rig.yml's ledArena.main.tiles). Each step's light goes to the arena (ArenaCommands); the finished map is published once (TileMap), announced as the Ready stage TilesMapped and written as Settings_TileMap at Go.</Description>
+              <Description>Before Ready, once the LED arena is up (its LedArena-Main stage) and the camera sends frames: every tile off, each tile lit white in turn and its pixels above rig.yml's ledArena tileMapping.threshold taken after tileMapping.settleFrames frames (TileMapper, the tiles rig.yml's ledArena.main.tiles), the map fitted to their centres (xCm, yCm) and refused when a tile is more than half the smallest tile pitch off. Each step's light goes to the arena (ArenaCommands); the finished map is published once (TileMap), announced as the Ready stage TilesMapped and written as Settings_TileMap at Go.</Description>
               <Workflow>
                 <Nodes>
                   <Expression xsi:type="SubscribeSubject">
@@ -214,6 +214,7 @@
                   <Expression xsi:type="PropertyMapping">
                     <PropertyMappings>
                       <Property Name="Tiles" Selector="TileList" />
+                      <Property Name="TileCentres" Selector="CentreList" />
                     </PropertyMappings>
                   </Expression>
                   <Expression xsi:type="Combinator">
@@ -252,7 +253,7 @@
                     <scr:Expression>Json()</scr:Expression>
                   </Expression>
                   <Expression xsi:type="IncludeWorkflow" Path="CoenRigs.Logging:LogDataSchema.bonsai">
-                    <Description>The tile map (each tile's pixel count, centroid and bounding box in the camera's image), once the experiment folder exists: Settings\Settings_TileMap_&lt;time&gt;.json.</Description>
+                    <Description>The tile map (each tile's lit and zone pixel counts, centroid and bounding box in the camera's image, and the pixel-to-cm fit's error), once the experiment folder exists: Settings\Settings_TileMap_&lt;time&gt;.json.</Description>
                     <Name>Settings_TileMap</Name>
                   </Expression>
                 </Nodes>
