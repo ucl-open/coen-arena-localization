@@ -207,3 +207,5 @@ def test_deploy_names_only_what_the_repo_has():
     text = (ROOT / "scripts" / "deploy.ps1").read_text(encoding="utf-8")
     for gone in ("examples/rig.py", "rig-template.yml", "C:\\RigConfigs"):
         assert gone not in text
+    # uv.lock is committed, so the environment is the locked one.
+    assert "&uv sync --locked" in text and (ROOT / "uv.lock").exists()

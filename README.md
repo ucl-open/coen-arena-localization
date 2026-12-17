@@ -69,5 +69,5 @@ The arena's hardware, logging and rewards come from the lab's library (lib-coen-
 | `schemas\` | The trial and position columns |
 | `config\main.layout` | The editor's layout, which `.bonsai\Setup.ps1` puts in place |
 | `scripts\check-workflow.ps1` | The lab's workflow check |
-| `scripts\deploy.ps1` | Makes the Python environment (`uv sync`), as the dome tasks' does; Bonsai, its packages and the task C# come from `.bonsai\Setup.ps1` |
+| `scripts\deploy.ps1` | Makes the Python environment (`uv sync --locked`), as the dome tasks' does; Bonsai, its packages and the task C# come from `.bonsai\Setup.ps1` |
 | `tests\` | pytest (`uv run pytest -n auto`), the workflow's checks in `tests\test_workflow.py`, and the C# tests (`dotnet test tests\Extensions.Tests`) |

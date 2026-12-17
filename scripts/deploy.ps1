@@ -18,6 +18,5 @@ if (Test-Path -Path ./.venv) {
 if ($LASTEXITCODE -ne 0) { Write-Error "uv venv failed (exit code $LASTEXITCODE)."; exit 1 }
 .\.venv\Scripts\Activate.ps1
 Write-Output "Synchronizing environment..."
-# No uv.lock is committed here yet, so not --locked as the dome task's deploy.ps1.
-&uv sync
-if ($LASTEXITCODE -ne 0) { Write-Error "uv sync failed (exit code $LASTEXITCODE)."; exit 1 }
+&uv sync --locked
+if ($LASTEXITCODE -ne 0) { Write-Error "uv sync --locked failed (exit code $LASTEXITCODE)."; exit 1 }
