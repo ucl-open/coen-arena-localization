@@ -97,6 +97,13 @@ class Stimulus(StimulusTiming):
     )
 
 
+class TaskType(StrEnum):
+    """What the mouse answers, as coen-dome-decision-making's taskType names its tasks: the analysis on the share (summaries.py)
+    picks a session's figures by it. arenaLocalization: one floor tile lights, the answer is the target's spout."""
+
+    ARENA_LOCALIZATION = "arenaLocalization"
+
+
 class RepeatOn(StrEnum):
     """When a trial is repeated: never, noResponse (after noResponse) or notCorrect (after incorrect or noResponse)."""
 
@@ -116,6 +123,7 @@ class Repeats(TaskBlock):
 # condition may not set it (the path or any path under it). The lab's, without optogenetics (this task has none).
 EXPERIMENT_FIELDS = {
     **{k: v for k, v in ct.COMMON_EXPERIMENT_FIELDS.items() if not k.startswith("optogenetics.")},
+    "taskType": "the task the file and its curriculum train",
 }
 # Where one setting limits another (the schema's x-rules, JSON Schema over dotted paths), checked on the task and on every
 # combination of every condition.
@@ -186,6 +194,9 @@ class UclOpenCoenArenaLocalizationTaskParameters(TaskParameters, ct.ConditionedT
     start_zone: StartZone = Field(description="Where the mouse must wait for the trial to start")
     stimulus: Stimulus = Field(description="When the lit tile goes off")
     repeats: Repeats = Field(description="Trial repetition policy")
+    task_type: TaskType = Field(
+        description="arenaLocalization: one floor tile lights and the answer is the target's spout (the only value); the share's analysis picks a session's figures by it"
+    )
 
     @model_validator(mode="after")
     def _target_per_condition(self, info: ValidationInfo) -> "UclOpenCoenArenaLocalizationTaskParameters":

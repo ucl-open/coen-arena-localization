@@ -51,7 +51,7 @@ quietWaitSeconds:
   type: double
   unit: s
   description: How long the quiet waits (lickQuietSeconds, wheelQuietSeconds and wheelQuietCm; CoenRigs.Core QuietWait) held this trial's start past the end of its interval less the lead; 0 with the waits off or a quiet mouse.
-  note: 'Here it includes the start zone''s wait: the trial starts only once the overhead camera has found the mouse inside startZone.tile for startZone.dwellSeconds without a break (the trial loop''s start gate), so quietWaitSeconds also counts the time the mouse took to reach and stay in the start tile. With no start zone (startZone.tile null) the gate is open from the first camera frame after the trial is drawn.'
+  note: 'Here it includes the lick quiet wait (trialStructure.lickQuietSeconds, on in the task file: a mouse still drinking holds the start) and the start zone''s wait: the trial starts only once the overhead camera has found the mouse inside startZone.tile for startZone.dwellSeconds without a break (the trial loop''s start gate), so quietWaitSeconds also counts the time the mouse took to reach and stay in the start tile. With no start zone (startZone.tile null) the gate is open from the first camera frame after the trial is drawn.'
 trialStartTime:
   type: double
   unit: s
@@ -112,7 +112,7 @@ choice:
   - left
   - right
   - noResponse
-  description: The spout of the mouse's first lick in the response window (left or right), which ends the trial; noResponse when the window closed with none. Licks before the window opens are not counted.
+  description: The spout of the mouse's first lick in the response window (left or right), which ends the trial; noResponse when the window closed with none. Licks before the window opens, stimulusToResponseWindowSeconds after the stimulus, are not counted.
 choiceTime:
   type: double
   unit: s
@@ -120,6 +120,7 @@ choiceTime:
 repeatCount:
   type: int
   description: How many times in a row the trial has been repeated, 0 for a new draw.
+  note: 'With repeats.repeatOn notCorrect (the task file''s, maxRepeats 5, as the dome curriculum''s) a trial answered at the other spout or missed is drawn again, the same condition, combination, tile, start zone, autoReward and reward, up to maxRepeats in a row; never after correct or auto. The curriculum''s correctRate leaves out the trials with repeatCount above 0 (leaveOut repeats).'
 stimulusTile:
   type: string
   description: The floor tile lit at the stimulus, tile01 to tile25 as rig.yml's LED arena names them.

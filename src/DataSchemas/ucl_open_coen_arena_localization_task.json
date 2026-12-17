@@ -429,6 +429,14 @@
       "title": "Target",
       "type": "string"
     },
+    "TaskType": {
+      "description": "What the mouse answers, as coen-dome-decision-making's taskType names its tasks: the analysis on the share (summaries.py)\npicks a session's figures by it. arenaLocalization: one floor tile lights, the answer is the target's spout.",
+      "enum": [
+        "arenaLocalization"
+      ],
+      "title": "TaskType",
+      "type": "string"
+    },
     "TrialCondition": {
       "additionalProperties": false,
       "description": "One kind of trial in the mix: its relative weight, its condition-level values (set) by dotted path and the lists it\npairs; its trialType is derived from its target (x-trial-types), never stored. Every task value is a list, one entry\npicked per trial.",
@@ -659,6 +667,10 @@
         "repeats": {
           "$ref": "#/$defs/Repeats",
           "description": "Trial repetition policy"
+        },
+        "taskType": {
+          "$ref": "#/$defs/TaskType",
+          "description": "arenaLocalization: one floor tile lights and the answer is the target's spout (the only value); the share's analysis picks a session's figures by it"
         }
       },
       "required": [
@@ -669,14 +681,16 @@
         "penalty",
         "startZone",
         "stimulus",
-        "repeats"
+        "repeats",
+        "taskType"
       ],
       "title": "UclOpenCoenArenaLocalizationTaskParameters",
       "type": "object",
       "x-experiment-fields": [
         "rngSeed",
         "curriculum",
-        "trialConditions"
+        "trialConditions",
+        "taskType"
       ],
       "x-max-combinations": 1024,
       "x-required-conditions": [],

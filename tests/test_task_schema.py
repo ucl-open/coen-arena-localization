@@ -201,6 +201,24 @@ def test_a_condition_may_set_any_field_but_an_experiment_field():
         _with(trialConditions=[{"weight": 1, "set": {**LEFT, "rngSeed": 4}}])
 
 
+def test_the_task_type_is_arena_localization_given_once_for_the_experiment():
+    # The share's analysis (summaries.py) picks a session's figures by Settings_Task's taskType, as for the dome tasks.
+    assert _with().task_type == "arenaLocalization"
+    for wrong in (None, "localization"):
+        with pytest.raises(ValidationError, match="task_type|taskType"):
+            _with(taskType=wrong)
+    with pytest.raises(ValidationError, match="an experiment field"):
+        _with(trialConditions=[{"weight": 1, "set": {**LEFT, "taskType": "arenaLocalization"}}])
+
+
+def test_the_task_file_starts_with_the_anti_bias_measures_on():
+    # Repeat on error as the dome curriculum's (notCorrect, 5), a lick quiet wait and the dome task's 0.5 s response delay.
+    task = _with()
+    assert (task.repeats.repeat_on, task.repeats.max_repeats) == ("notCorrect", 5)
+    assert task.trial_structure.lick_quiet_seconds == [1.0]
+    assert task.trial_structure.stimulus_to_response_window_seconds == [0.5]
+
+
 def test_weights_may_add_to_the_draw_s_int_and_no_more():
     full = [{"weight": 1000000, "set": {**LEFT}}] * 2147
     _with(trialConditions=[*full, {"weight": 483647, "set": {**RIGHT}}])

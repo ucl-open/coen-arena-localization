@@ -2,7 +2,7 @@
 public static class TaskSchema
 {
     /// <summary>x-experiment-fields: what a condition may not set (the path or any path under it).</summary>
-    public static readonly string[] ExperimentFields = { "rngSeed", "curriculum", "trialConditions" };
+    public static readonly string[] ExperimentFields = { "rngSeed", "curriculum", "trialConditions", "taskType" };
     /// <summary>x-max-combinations: the most combinations one condition may expand into.</summary>
     public const int MaxCombinations = 1024;
     /// <summary>The list fields one entry of which each trial draws (coen_rigs.core.conditions.pick_lists), by path.</summary>
