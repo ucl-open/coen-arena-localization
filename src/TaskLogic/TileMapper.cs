@@ -10,11 +10,13 @@ using System.ComponentModel;
 using System.Linq;
 using System.Reactive.Linq;
 
-/// <summary>One tile's place in the camera's image: its pixel count, centroid and bounding box (inclusive), in pixels.</summary>
+/// <summary>One tile's place in the camera's image: its lit pixels' count, centroid and bounding box (inclusive), in pixels,
+/// and its zone's pixel count (TileMap: the lit pixels' convex hull).</summary>
 public class TileRegion
 {
     public string Tile { get; internal set; }
     public int PixelCount { get; internal set; }
+    public int ZonePixelCount { get; internal set; }
     public double CentroidX { get; internal set; }
     public double CentroidY { get; internal set; }
     public int Left { get; internal set; }
@@ -23,16 +25,22 @@ public class TileRegion
     public int Bottom { get; internal set; }
 }
 
-/// <summary>Where each tile is in the overhead camera's image (TileMapping): each pixel's label (lib-coen-rigs LitLabels, 0 for
-/// none, else the tile's 1-based index) and each tile's region. Contains and TileAt say which tile a point is on.</summary>
+/// <summary>
+/// Where each tile is in the overhead camera's image (TileMapping), from each lit pixel's label (lib-coen-rigs LitLabels, 0 for
+/// none, else the tile's 1-based index). A tile's zone, where Contains and TileAt put a point on it, is its lit pixels' convex
+/// hull: a floor tile is a square, seen from above as a convex shape however the camera is turned, so the hull fills the dark
+/// gaps between its LEDs and anything that shadowed it while it was mapped (a mouse on it), without the corners a bounding
+/// box would add on a turned camera. A lit pixel stays its own tile's; an unlit one in two zones goes to the tile whose lit
+/// centroid is nearer (the earlier on a tie).
+/// </summary>
 public class TileMap
 {
-    readonly LitLabels labels;
+    readonly int[] zones;
     readonly string[] tiles;
     readonly Dictionary<string, TileRegion> regions = new Dictionary<string, TileRegion>();
 
     /// <summary>The map of <paramref name="labels"/>, each pixel 0 or a 1-based index into <paramref name="tiles"/>; every tile
-    /// must have a pixel. The labels are the map's from here on: add nothing to them after.</summary>
+    /// must have a pixel.</summary>
     public TileMap(string[] tiles, LitLabels labels)
     {
         if (tiles == null) throw new ArgumentNullException("tiles");
@@ -40,13 +48,16 @@ public class TileMap
         Width = labels.Width;
         Height = labels.Height;
         this.tiles = (string[])tiles.Clone();
-        this.labels = labels;
         var all = labels.ToArray();
+        // Each tile's leftmost and rightmost lit pixel in each row: their hull is the hull of all its lit pixels.
+        var edges = tiles.Select(_ => new List<long[]>()).ToArray();
         var sumX = new double[tiles.Length];
         var sumY = new double[tiles.Length];
         var found = new TileRegion[tiles.Length];
         for (int y = 0; y < Height; y++)
         {
+            var first = new int[tiles.Length];
+            var last = new int[tiles.Length];
             for (int x = 0; x < Width; x++)
             {
                 int label = all[y * Width + x];
@@ -61,6 +72,14 @@ public class TileMap
                 r.Right = Math.Max(r.Right, x);
                 r.Top = Math.Min(r.Top, y);
                 r.Bottom = Math.Max(r.Bottom, y);
+                if (last[label - 1] == 0) first[label - 1] = x + 1;
+                last[label - 1] = x + 1;
+            }
+            for (int i = 0; i < tiles.Length; i++)
+            {
+                if (last[i] == 0) continue;
+                edges[i].Add(new long[] { first[i] - 1, y });
+                if (last[i] != first[i]) edges[i].Add(new long[] { last[i] - 1, y });
             }
         }
         for (int i = 0; i < tiles.Length; i++)
@@ -70,6 +89,71 @@ public class TileMap
             found[i].CentroidY = sumY[i] / found[i].PixelCount;
             regions.Add(tiles[i], found[i]);
         }
+        zones = Zones(all, found, edges);
+        foreach (var label in zones) if (label > 0) found[label - 1].ZonePixelCount++;
+    }
+
+    // The lit labels, then each tile's hull over the pixels no tile lit; a pixel in two hulls to the nearer lit centroid.
+    int[] Zones(int[] lit, TileRegion[] found, List<long[]>[] edges)
+    {
+        var zone = (int[])lit.Clone();
+        for (int i = 0; i < found.Length; i++)
+        {
+            var hull = Hull(edges[i]);
+            var r = found[i];
+            for (int y = r.Top; y <= r.Bottom; y++)
+            {
+                for (int x = r.Left; x <= r.Right; x++)
+                {
+                    int at = y * Width + x;
+                    if (lit[at] != 0 || !Inside(hull, x, y)) continue;
+                    int owner = zone[at];
+                    if (owner == 0 || Distance(found[i], x, y) < Distance(found[owner - 1], x, y)) zone[at] = i + 1;
+                }
+            }
+        }
+        return zone;
+    }
+
+    static double Distance(TileRegion r, int x, int y)
+    {
+        return (x - r.CentroidX) * (x - r.CentroidX) + (y - r.CentroidY) * (y - r.CentroidY);
+    }
+
+    static long Cross(long[] o, long[] a, long x, long y)
+    {
+        return (a[0] - o[0]) * (y - o[1]) - (a[1] - o[1]) * (x - o[0]);
+    }
+
+    // The convex hull (Andrew's monotone chain), its vertices in turn, collinear ones left out; one or two points for a
+    // tile lit as a point or a line.
+    static List<long[]> Hull(List<long[]> points)
+    {
+        var sorted = points.OrderBy(p => p[0]).ThenBy(p => p[1]).ToList();
+        if (sorted.Count < 3) return sorted;
+        var hull = new List<long[]>();
+        foreach (var pass in new[] { sorted, Enumerable.Reverse(sorted).ToList() })
+        {
+            int start = hull.Count;
+            foreach (var p in pass)
+            {
+                while (hull.Count >= start + 2 && Cross(hull[hull.Count - 2], hull[hull.Count - 1], p[0], p[1]) <= 0) hull.RemoveAt(hull.Count - 1);
+                hull.Add(p);
+            }
+            hull.RemoveAt(hull.Count - 1);
+        }
+        return hull;
+    }
+
+    // Whether the pixel is on or inside the hull (each edge's left side or on it); for one or two points, on them, as the
+    // caller keeps to the tile's bounding box.
+    static bool Inside(List<long[]> hull, long x, long y)
+    {
+        for (int k = 0; k < hull.Count; k++)
+        {
+            if (Cross(hull[k], hull[(k + 1) % hull.Count], x, y) < 0) return false;
+        }
+        return true;
     }
 
     /// <summary>Gets the image's width, in pixels.</summary>
@@ -89,30 +173,40 @@ public class TileMap
         return region;
     }
 
-    /// <summary>Whether the point (<paramref name="x"/>, <paramref name="y"/>), in pixels, rounded to its pixel, is on
-    /// <paramref name="tile"/>'s pixels; false outside the image or for NaN. Throws for a tile the map does not hold.</summary>
+    /// <summary>Whether the point (<paramref name="x"/>, <paramref name="y"/>), in pixels, rounded to its pixel (as LitLabels
+    /// rounds), is in <paramref name="tile"/>'s zone; false outside the image or for NaN. Throws for a tile the map does not hold.</summary>
     public bool Contains(string tile, double x, double y)
     {
         var index = Array.IndexOf(tiles, tile);
         if (index < 0) Region(tile);
-        return labels.LabelAt(x, y) == index + 1;
+        return ZoneAt(x, y) == index + 1;
     }
 
-    /// <summary>The tile the point (<paramref name="x"/>, <paramref name="y"/>), in pixels, rounded to its pixel, is on; empty
-    /// on no tile, outside the image or for NaN.</summary>
+    /// <summary>The tile whose zone the point (<paramref name="x"/>, <paramref name="y"/>), in pixels, rounded to its pixel, is
+    /// in; empty on no tile, outside the image or for NaN.</summary>
     public string TileAt(double x, double y)
     {
-        var label = labels.LabelAt(x, y);
+        var label = ZoneAt(x, y);
         return label == 0 ? "" : tiles[label - 1];
     }
 
-    /// <summary>Settings_TileMap's text: the image size and each tile's name, pixel count, centroid and bounding box.</summary>
+    int ZoneAt(double x, double y)
+    {
+        if (double.IsNaN(x) || double.IsNaN(y)) return 0;
+        var px = Math.Round(x);
+        var py = Math.Round(y);
+        return px < 0 || py < 0 || px >= Width || py >= Height ? 0 : zones[(int)py * Width + (int)px];
+    }
+
+    /// <summary>Settings_TileMap's text: the image size and each tile's name, lit pixel count, zone pixel count, centroid and
+    /// bounding box (of its lit pixels).</summary>
     public string Json()
     {
         var rows = tiles.Select(t => regions[t]).Select(r => new Dictionary<string, object>
         {
             { "tile", r.Tile },
             { "pixelCount", r.PixelCount },
+            { "zonePixelCount", r.ZonePixelCount },
             { "centroidXPixels", r.CentroidX },
             { "centroidYPixels", r.CentroidY },
             { "boundingBox", new Dictionary<string, int> { { "left", r.Left }, { "top", r.Top }, { "right", r.Right }, { "bottom", r.Bottom } } },
@@ -135,8 +229,8 @@ public class TileMapStep
 /// <summary>
 /// Mapping the tiles, apart from Bonsai so a test can run it, one camera frame at a time: every tile off, then each tile in
 /// turn lit white for SettleFrames frames, its mask (each pixel above Threshold, LitRegion.Above) taken on the last, then every tile off for
-/// SettleFrames frames; after the last tile, the map. A tile with no pixel above Threshold, or whose pixels another tile has
-/// already taken, stops the mapping, naming it.
+/// SettleFrames frames; after the last tile, the map (TileMap: each tile's zone the hull of its lit pixels). A tile with no pixel
+/// above Threshold, or more than MaxSharedLitFraction of whose pixels another tile has already taken, stops the mapping, naming it.
 /// </summary>
 public class TileMapping
 {
@@ -199,13 +293,22 @@ public class TileMapping
         return new TileMapStep { Map = new TileMap(tiles, labels) };
     }
 
-    // The lit tile's pixels above the threshold (LitRegion.Above) take its label (LitLabels.Add); a pixel an earlier tile took,
-    // or none taken, stops the mapping.
+    /// <summary>
+    /// The most of a tile's lit pixels that earlier tiles may already have lit, as a fraction of its lit pixels: a row or column
+    /// of camera pixels shared along a border (a tile 40 pixels across shares 1/40 along one side), not a tile lit where another
+    /// is (crossed wiring lights most of the same pixels). A fixed value until rig.yml's ledArena tileMapping can carry one,
+    /// which is a lib-coen-rigs change.
+    /// </summary>
+    public const double MaxSharedLitFraction = 0.05;
+
+    // The lit tile's pixels above the threshold (LitRegion.Above) take its label (LitLabels.Add), a pixel an earlier tile took
+    // staying the earlier's; none lit, or more shared than MaxSharedLitFraction, stops the mapping.
     void Capture(byte[] gray, int stride)
     {
         var overlap = labels.Add(LitRegion.Above(gray, width, height, stride, threshold), tile + 1);
-        if (overlap.Pixels > 0) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights pixels {1} already took: raise rig.yml's ledArena tileMapping.threshold ({2}) or check the arena's wiring.", tiles[tile], tiles[overlap.MostLabel - 1], threshold));
-        if (overlap.Taken == 0) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights no pixel above rig.yml's ledArena tileMapping.threshold ({1}): check the tile, the camera, or lower the threshold.", tiles[tile], threshold));
+        var lit = overlap.Taken + overlap.Pixels;
+        if (lit == 0) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights no pixel above rig.yml's ledArena tileMapping.threshold ({1}): check the tile, the camera, or lower the threshold.", tiles[tile], threshold));
+        if (overlap.Pixels > MaxSharedLitFraction * lit) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights pixels {1} already took ({2} of its {3}, more than the {4:0%} a shared border may): raise rig.yml's ledArena tileMapping.threshold ({5}) or check the arena's wiring.", tiles[tile], tiles[overlap.MostLabel - 1], overlap.Pixels, lit, MaxSharedLitFraction, threshold));
     }
 }
 

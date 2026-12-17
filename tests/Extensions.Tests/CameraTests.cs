@@ -166,6 +166,80 @@ public class TileMapperTests
         StringAssert.Contains(e.Message, "tile02 lights pixels tile01 already took");
     }
 
+    // The map of tiles lit in the dictionary's order on a width x height floor of 10, each lit tile drawn by its painter at 250.
+    static TileMap MapWith(int width, int height, Dictionary<string, Action<byte[], int>> paint)
+    {
+        var mapping = new TileMapping(paint.Keys.ToList(), 100, 1);
+        var shown = TileLight.Off;
+        for (int frames = 0; frames < 1000; frames++)
+        {
+            int stride;
+            var frame = Frame.Make(width, height, 10, out stride);
+            if (!shown.IsOff) paint[shown.Tile](frame, stride);
+            var step = mapping.Step(frame, width, height, stride);
+            if (step.Map != null) return step.Map;
+            if (step.Light != null) shown = step.Light;
+        }
+        Assert.Fail("the mapping never finished");
+        return null;
+    }
+
+    [TestMethod]
+    public void ATilesZoneIsItsLitPixelsHullSoLedGapsAndAMouseDoNotHoleIt()
+    {
+        var map = MapWith(112, 34, new Dictionary<string, Action<byte[], int>>
+        {
+            // LEDs with dark gaps between them: interior rows and columns every 5 pixels unlit.
+            { "tile01", (f, s) => { Frame.Fill(f, s, 2, 2, 30, 30, 250); for (int k = 7; k < 32; k += 5) { Frame.Fill(f, s, k, 3, 1, 28, 10); Frame.Fill(f, s, 3, k, 28, 1, 10); } } },
+            // A mouse sitting on the tile while it was mapped: a dark ellipse in its middle.
+            { "tile02", (f, s) => { Frame.Fill(f, s, 40, 2, 30, 30, 250); for (int y = 0; y < 34; y++) for (int x = 0; x < 112; x++) if ((x - 55) * (x - 55) / 64.0 + (y - 17) * (y - 17) / 16.0 <= 1) f[y * s + x] = 10; } },
+            // A camera turned 45 degrees: the tile is a diamond.
+            { "tile03", (f, s) => { for (int y = 0; y < 34; y++) for (int x = 0; x < 112; x++) if (Math.Abs(x - 95) + Math.Abs(y - 17) <= 14) f[y * s + x] = 250; } },
+        });
+        Assert.AreEqual("tile01", map.TileAt(12, 12), "an LED gap");
+        Assert.AreEqual("tile01", map.TileAt(7, 20));
+        Assert.AreEqual(900, map.Region("tile01").ZonePixelCount);
+        Assert.IsTrue(map.Region("tile01").PixelCount < 800, "the lit pixels are fewer: " + map.Region("tile01").PixelCount);
+        Assert.IsTrue(map.Contains("tile02", 55, 17), "where the mouse sat");
+        Assert.AreEqual(900, map.Region("tile02").ZonePixelCount);
+        Assert.AreEqual("", map.TileAt(36, 17), "the floor between tiles is no tile's");
+        Assert.AreEqual("tile03", map.TileAt(95, 17));
+        Assert.AreEqual("", map.TileAt(108, 30), "a turned tile's zone has no bounding box corners");
+        Assert.AreEqual(map.Region("tile03").PixelCount, map.Region("tile03").ZonePixelCount, "a convex tile's zone is its lit pixels");
+        Assert.AreEqual(900, (int)Newtonsoft.Json.Linq.JObject.Parse(map.Json())["tiles"][1]["zonePixelCount"]);
+    }
+
+    [TestMethod]
+    public void AnUnlitPixelInTwoZonesGoesToTheNearerLitCentroidAndALitOneStaysItsTiles()
+    {
+        var map = MapWith(40, 20, new Dictionary<string, Action<byte[], int>>
+        {
+            // tile01 with a notch in its right side, unlit, which its hull fills.
+            { "tile01", (f, s) => { Frame.Fill(f, s, 0, 0, 20, 20, 250); Frame.Fill(f, s, 15, 7, 5, 6, 10); } },
+            // tile02 reaching into that notch, one LED dark at (19, 9).
+            { "tile02", (f, s) => { Frame.Fill(f, s, 16, 7, 20, 6, 250); Frame.Fill(f, s, 19, 9, 1, 1, 10); } },
+        });
+        Assert.AreEqual("tile01", map.TileAt(15, 9), "in tile01's hull alone");
+        Assert.AreEqual("tile02", map.TileAt(17, 9), "lit by tile02, inside tile01's hull");
+        Assert.AreEqual("tile02", map.TileAt(19, 9), "unlit in both hulls, nearer tile02's lit centroid (25.6) than tile01's (8.9)");
+    }
+
+    [TestMethod]
+    public void AOnePixelSharedBorderMapsAndARealOverlapIsRefused()
+    {
+        Func<int, Dictionary<string, Action<byte[], int>>> tiles = second => new Dictionary<string, Action<byte[], int>>
+        {
+            { "tile01", (f, s) => Frame.Fill(f, s, 0, 0, 30, 30, 250) },
+            { "tile02", (f, s) => Frame.Fill(f, s, second, 0, 30, 30, 250) },
+        };
+        var map = MapWith(60, 30, tiles(29));
+        Assert.AreEqual("tile01", map.TileAt(29, 10), "the shared column stays the first tile's");
+        Assert.AreEqual("tile02", map.TileAt(30, 10));
+        Assert.AreEqual(870, map.Region("tile02").ZonePixelCount);
+        var e = Assert.ThrowsException<InvalidOperationException>(() => MapWith(60, 30, tiles(24)));
+        StringAssert.Contains(e.Message, "tile02 lights pixels tile01 already took (180 of its 900, more than the 5% a shared border may)");
+    }
+
     [TestMethod]
     public void TheMapperRefusesUnsetSettingsAndMapsTheRigsTiles()
     {
