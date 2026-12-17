@@ -134,22 +134,29 @@ public class TrialDraw
         var curriculumProblem = CurriculumCheck.Problem(task.Curriculum);
         if (curriculumProblem != null) throw new InvalidOperationException("The task file's curriculum " + curriculumProblem + ": launch it from app-rig-control, which writes the stage's values and fills it.");
         var problems = new List<string>();
-        Check(problems, task, arena);
+        Check(problems, task, arena, true);
         if (task.Target != null) problems.Add("target is each trial condition's (its set's target), not the task's");
         var built = problems.Count == 0 ? TrialConditions.Build(taskText, task, t => TaskYaml.Read<UclOpenCoenArenaLocalizationTaskLogic>(t).TaskParameters, Schema, problems) : null;
         if (built != null)
         {
             BetweenTrials(problems, built.Where(c => c.Weight > 0).SelectMany(c => c.Combinations).Select(m => m.Task).ToList());
-            foreach (var condition in built)
+            // Built only with no problem, so built[i] is trialConditions[i].
+            for (int i = 0; i < built.Count; i++)
             {
+                var condition = built[i];
+                // What the condition's set fixes for every combination (its target, its tiles) is said once, by the condition.
+                var once = new List<string>();
+                if (!Sets(task.TrialConditions[i], "visualStimulus.tile")) once.Add(TileWithTarget);
                 foreach (var combination in condition.Combinations)
                 {
                     var own = new List<string>();
-                    Check(own, combination.Task, arena);
-                    if (combination.Task.Target == null) own.Add("needs a target in its set");
-                    else own.AddRange(new[] { arena.TargetProblem(TargetWord(combination.Task.Target.Value)) }.Where(p => p != null));
+                    Check(own, combination.Task, arena, false);
+                    once.AddRange(TileProblems(combination.Task, arena));
+                    if (combination.Task.Target == null) once.Add("needs a target in its set");
+                    else once.AddRange(new[] { arena.TargetProblem(TargetWord(combination.Task.Target.Value)) }.Where(p => p != null));
                     problems.AddRange(own.Select(p => condition.Where + (combination.Picks.Length == 0 ? "" : " with " + combination.Picks) + ": " + p));
                 }
+                problems.AddRange(once.Distinct().Select(p => condition.Where + ": " + p));
             }
         }
         if (problems.Count > 0) throw new InvalidOperationException("The task cannot be run: " + string.Join("; ", problems.Distinct()) + ".");
@@ -205,11 +212,29 @@ public class TrialDraw
         if (cost.TimeoutSeconds.Any(t => !(t >= 0) || double.IsInfinity(t))) problems.Add(block + ".timeoutSeconds must each be a finite number, 0 or more");
     }
 
+    /// <summary>Why a condition with no visualStimulus.tile of its own is refused (task.py's same rule): its trials would draw the
+    /// task's list, so a tile apart from the target. A condition's tile need not be its spout's (a tile is a cue).</summary>
+    internal const string TileWithTarget = "needs visualStimulus.tile in its set, the tile or tiles its target's trials light: one drawn from the task's list would light apart from its target";
+
+    // Whether a condition's set gives the dotted path (a set's keys are dotted paths; CoenRigs.Trials refuses a block).
+    static bool Sets(ITrialCondition condition, string path)
+    {
+        var set = condition.Set as System.Collections.IDictionary;
+        return set != null && set.Contains(path);
+    }
+
+    // Each tile the task lights or starts in that is not the rig's, naming it and listing the rig's.
+    static IEnumerable<string> TileProblems(TaskParameters task, ArenaLayout arena)
+    {
+        return task.VisualStimulus.Tile.Select(t => arena.TileProblem("visualStimulus.tile", t))
+            .Concat(task.StartZone.Tile.Where(t => t != null).Select(t => arena.TileProblem("startZone.tile", t))).Where(p => p != null);
+    }
+
     // Bonsai reads the task file without pydantic, so what the draw needs is checked again here; x-rules are Python's alone
     // (task.py), but the repeats rule is checked here too. Every task value is a list: each entry is checked on its own, and the
     // rules between fields only where every list holds one entry, as in each combination, which CheckTask checks with this
-    // same method.
-    static void Check(List<string> problems, TaskParameters task, ArenaLayout arena)
+    // same method, its tiles apart (tiles false: CheckTask names a condition's once).
+    static void Check(List<string> problems, TaskParameters task, ArenaLayout arena, bool tiles)
     {
         if (task.Repeats == null || task.Stimulus == null || task.VisualStimulus == null || task.TrialStructure == null || task.Reward == null
             || task.Penalty == null || task.StartZone == null)
@@ -228,7 +253,7 @@ public class TrialDraw
         else if (task.Repeats.RepeatOn == RepeatOn.Never && task.Repeats.MaxRepeats > 0) problems.Add("repeats.repeatOn never needs repeats.maxRepeats 0");
         else if (task.Repeats.RepeatOn != RepeatOn.Never && task.Repeats.MaxRepeats == 0) problems.Add("repeats.maxRepeats 0 needs repeats.repeatOn never");
         var visual = task.VisualStimulus;
-        problems.AddRange(visual.Tile.Select(t => arena.TileProblem("visualStimulus.tile", t)).Concat(task.StartZone.Tile.Where(t => t != null).Select(t => arena.TileProblem("startZone.tile", t))).Where(p => p != null));
+        if (tiles) problems.AddRange(TileProblems(task, arena));
         if (visual.Red.Concat(visual.Green).Concat(visual.Blue).Any(c => c < 0 || c > 255)) problems.Add("visualStimulus.red, green and blue must each be 0 to 255");
         if (visual.Brightness.Any(b => !(b >= 0 && b <= 1))) problems.Add("visualStimulus.brightness must each be 0 to 1");
         if (task.StartZone.DwellSeconds.Any(d => !(d >= 0 && d <= 10))) problems.Add("startZone.dwellSeconds must each be 0 to 10");

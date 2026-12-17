@@ -24,6 +24,9 @@ TASK_FILES = sorted(CONFIG.glob("task*.yml"))
 SCHEMA = ROOT / "src" / "DataSchemas" / "ucl_open_coen_arena_localization_task.json"
 TASK_LOGIC = ROOT / "src" / "TaskLogic"
 
+# A condition's target with its own tile, as every condition sets both.
+LEFT = {"target": "left", "visualStimulus.tile": ["tile02"]}
+RIGHT = {"target": "right", "visualStimulus.tile": ["tile10"]}
 
 def _data():
     return yaml.safe_load((CONFIG / "task-localization.yml").read_text(encoding="utf-8"))["taskParameters"]
@@ -102,7 +105,14 @@ def test_target_is_each_condition_s_and_never_the_task_s():
     with pytest.raises(ValidationError, match="target is each trial condition's"):
         _with(target="left")
     with pytest.raises(ValidationError, match=r"trial_conditions\[1\] needs a target"):
-        _with(trialConditions=[{"weight": 1, "set": {"target": "left"}}, {"weight": 1, "set": {"visualStimulus.tile": ["tile03"]}}])
+        _with(trialConditions=[{"weight": 1, "set": {**LEFT}}, {"weight": 1, "set": {"visualStimulus.tile": ["tile03"]}}])
+
+
+def test_each_condition_sets_its_own_tile_so_none_is_drawn_apart_from_its_target():
+    # The task's list would light either tile on a right trial; a condition's own tiles are its target's cues, the spout's or not.
+    with pytest.raises(ValidationError, match=r"trial_conditions\[1\] needs visualStimulus.tile in its set"):
+        _with(trialConditions=[{"weight": 1, "set": LEFT}, {"weight": 1, "set": {"target": "right"}}], visualStimulus={"tile": ["tile02", "tile10"]})
+    _with(trialConditions=[{"weight": 1, "set": LEFT}, {"weight": 1, "set": {**RIGHT, "visualStimulus.tile": ["tile10", "tile03"]}}])
 
 
 def test_the_tiles_are_the_rig_s_not_the_schema_s():
@@ -163,8 +173,8 @@ def test_the_lit_tile_always_goes_off_and_never_outlasts_the_interval():
 
 
 def test_between_trials_the_off_fits_every_combination_s_interval():
-    conditions = [{"weight": 1, "set": {"target": "left", "stimulus.responseToStimulusOffSeconds": [2.5]}},
-                  {"weight": 1, "set": {"target": "right", "trialStructure.itiMinSeconds": [2.0], "trialStructure.itiMaxSeconds": [2.0]}}]
+    conditions = [{"weight": 1, "set": {**LEFT, "stimulus.responseToStimulusOffSeconds": [2.5]}},
+                  {"weight": 1, "set": {**RIGHT, "trialStructure.itiMinSeconds": [2.0], "trialStructure.itiMaxSeconds": [2.0]}}]
     with pytest.raises(ValidationError, match="responseToStimulusOffSeconds 2.5 s is longer than itiMinSeconds"):
         _with(trialConditions=conditions)
 
@@ -186,16 +196,16 @@ def test_a_large_reward_over_the_cap_is_refused():
 
 
 def test_a_condition_may_set_any_field_but_an_experiment_field():
-    _with(trialConditions=[{"weight": 1, "set": {"target": "left", "startZone.tile": ["tile05"], "visualStimulus.red": [0, 255]}}])
+    _with(trialConditions=[{"weight": 1, "set": {**LEFT, "startZone.tile": ["tile05"], "visualStimulus.red": [0, 255]}}])
     with pytest.raises(ValidationError, match="an experiment field"):
-        _with(trialConditions=[{"weight": 1, "set": {"target": "left", "rngSeed": 4}}])
+        _with(trialConditions=[{"weight": 1, "set": {**LEFT, "rngSeed": 4}}])
 
 
 def test_weights_may_add_to_the_draw_s_int_and_no_more():
-    full = [{"weight": 1000000, "set": {"target": "left"}}] * 2147
-    _with(trialConditions=[*full, {"weight": 483647, "set": {"target": "right"}}])
+    full = [{"weight": 1000000, "set": {**LEFT}}] * 2147
+    _with(trialConditions=[*full, {"weight": 483647, "set": {**RIGHT}}])
     with pytest.raises(ValidationError, match=f"weights add to more than {MAX_WEIGHT_SUM}"):
-        _with(trialConditions=[*full, {"weight": 483648, "set": {"target": "right"}}])
+        _with(trialConditions=[*full, {"weight": 483648, "set": {**RIGHT}}])
 
 
 def test_the_quiet_wait_note_says_it_holds_the_start_zone_wait():
@@ -205,7 +215,7 @@ def test_the_quiet_wait_note_says_it_holds_the_start_zone_wait():
 def test_a_start_tile_null_is_no_start_zone_in_the_task_or_a_condition():
     # startZone.tile null, written [null] as every absent list value: the trial starts wherever the mouse is.
     assert _with(startZone={"tile": [None]}).start_zone.tile == [None]
-    _with(trialConditions=[{"weight": 1, "set": {"target": "left", "startZone.tile": [None]}}, {"weight": 1, "set": {"target": "right"}}])
+    _with(trialConditions=[{"weight": 1, "set": {**LEFT, "startZone.tile": [None]}}, {"weight": 1, "set": {**RIGHT}}])
     assert {"type": "null"} in json.loads(SCHEMA.read_text(encoding="utf-8"))["$defs"]["StartZone"]["properties"]["tile"]["items"]["anyOf"]
     with pytest.raises(ValidationError):
         _with(visualStimulus={"tile": [None]})   # the lit tile is always one

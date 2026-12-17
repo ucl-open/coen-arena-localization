@@ -1961,13 +1961,14 @@ namespace UclOpenCoenArenaLocalizationTask
         }
     
         /// <summary>
-        /// The floor tile lit at the stimulus, by its name in rig.yml's ledArena.main.tiles (checked at Go)
+        /// The floor tile lit at the stimulus, by its name in rig.yml's ledArena.main.tiles (checked at Go). Every trial condition sets its own with its target (a cue: it need not be the spout's tile), so the task's is a fallback no trial draws
         /// </summary>
         [System.Xml.Serialization.XmlIgnoreAttribute()]
         [Newtonsoft.Json.JsonPropertyAttribute("tile")]
         [YamlDotNet.Serialization.YamlMemberAttribute(Alias="tile")]
         [System.ComponentModel.DescriptionAttribute("The floor tile lit at the stimulus, by its name in rig.yml\'s ledArena.main.tiles " +
-            "(checked at Go)")]
+            "(checked at Go). Every trial condition sets its own with its target (a cue: it n" +
+            "eed not be the spout\'s tile), so the task\'s is a fallback no trial draws")]
         public System.Collections.Generic.List<string> Tile
         {
             get

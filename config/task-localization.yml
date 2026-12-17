@@ -3,7 +3,8 @@
 # the start tile for its dwell; one floor tile lights; the first lick at the target spout in the response window is
 # correct (rewarded at that valve), one at the other spout incorrect (time-out), none noResponse (its own time-out).
 # Read by src/main.bonsai at Go. Each trial condition's set is over the task's values (any field but x-experiment-fields);
-# its trialType is derived from its target (x-trial-types). Every value is a list, one entry drawn per trial, but the
+# its trialType is derived from its target (x-trial-types), and it sets visualStimulus.tile, the tile its target's trials light
+# (a cue: it need not be the spout's tile), so no tile is drawn apart from its target. Every value is a list, one entry drawn per trial, but the
 # experiment fields (curriculum, trialConditions, rngSeed) and repeats. Tracking the mouse and mapping the tiles
 # are rig.yml's (ledArena.main.tracking and tileMapping), not the task's.
 # The task as read at Go is written to the experiment folder as Settings\Settings_Task_<DateTime>.json.
@@ -22,7 +23,7 @@ taskParameters:
     stimulusToResponseWindowSeconds: [0]    # s, from the stimulus to the response window; licks before it do not count
     responseWindowSeconds: [5.0]            # s; the first lick in it ends the trial, none by its end is noResponse
   visualStimulus:
-    tile: [tile02, tile10]   # the tile lit at the stimulus (each condition picks its own)
+    tile: [tile02]           # the tile lit at the stimulus: a fallback no trial draws, as every condition sets its own with its target
     red: [255]               # 0 to 255
     green: [255]
     blue: [255]

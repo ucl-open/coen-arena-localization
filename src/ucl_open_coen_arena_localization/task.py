@@ -48,7 +48,13 @@ class VisualStimulus(TaskBlock):
     arena shows red, green and blue, each scaled by brightness and rounded (the trial log's stimulusRed, stimulusGreen and
     stimulusBlue)."""
 
-    tile: Many[TileName] = Field(default=["tile02", "tile10"], description="The floor tile lit at the stimulus, by its name in rig.yml's ledArena.main.tiles (checked at Go)")
+    tile: Many[TileName] = Field(
+        default=["tile02"],
+        description=(
+            "The floor tile lit at the stimulus, by its name in rig.yml's ledArena.main.tiles (checked at Go). Every trial condition sets its own "
+            "with its target (a cue: it need not be the spout's tile), so the task's is a fallback no trial draws"
+        ),
+    )
     red: Many[Annotated[int, Field(ge=0, le=255)]] = Field(default=[255], description="Red of the tile's colour, 0 to 255, before brightness")
     green: Many[Annotated[int, Field(ge=0, le=255)]] = Field(default=[255], description="Green of the tile's colour, 0 to 255, before brightness")
     blue: Many[Annotated[int, Field(ge=0, le=255)]] = Field(default=[255], description="Blue of the tile's colour, 0 to 255, before brightness")
@@ -191,6 +197,10 @@ class UclOpenCoenArenaLocalizationTaskParameters(TaskParameters, ct.ConditionedT
         for i, condition in enumerate(self.trial_conditions):
             if "target" not in condition.set:
                 raise ValueError(f"trial_conditions[{i}] needs a target in its set")
+            # TrialDraw.TileWithTarget: a tile from the task's list would be drawn apart from the target. The condition's own
+            # tiles need not be its spout's (a tile is a cue).
+            if "visualStimulus.tile" not in condition.set:
+                raise ValueError(f"trial_conditions[{i}] needs visualStimulus.tile in its set, the tile or tiles its target's trials light: one drawn from the task's list would light apart from its target")
         return self
 
     @model_validator(mode="after")

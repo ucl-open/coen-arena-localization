@@ -748,10 +748,9 @@
       "properties": {
         "tile": {
           "default": [
-            "tile02",
-            "tile10"
+            "tile02"
           ],
-          "description": "The floor tile lit at the stimulus, by its name in rig.yml's ledArena.main.tiles (checked at Go)",
+          "description": "The floor tile lit at the stimulus, by its name in rig.yml's ledArena.main.tiles (checked at Go). Every trial condition sets its own with its target (a cue: it need not be the spout's tile), so the task's is a fallback no trial draws",
           "items": {
             "minLength": 1,
             "type": "string"
