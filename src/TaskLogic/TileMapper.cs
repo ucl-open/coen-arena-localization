@@ -221,6 +221,9 @@ public class TileMap
             // The pixel-to-cm fit's error at the tile centres (ArenaCoordinates), each tile's beside it.
             map.Add("fitRmsErrorCm", Coordinates.RmsErrorCm);
             map.Add("fitMaxErrorAllowedCm", Coordinates.MaxErrorCm);
+            // Named as the arena preflight's record names them: a whole arena reversed fits with no error, only these show it.
+            map.Add("cameraRotationDeg", Coordinates.RotationDeg);
+            map.Add("mirrored", Coordinates.Mirrored);
             foreach (var row in rows)
             {
                 double error;

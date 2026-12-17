@@ -185,6 +185,8 @@ public class TileMapperTests
         Assert.AreEqual(0, (double)json["fitRmsErrorCm"], 1e-9);
         Assert.AreEqual(2.5, (double)json["fitMaxErrorAllowedCm"], 1e-9, "half the 5 cm pitch");
         Assert.AreEqual(0, (double)json["tiles"][4]["fitErrorCm"], 1e-9);
+        Assert.AreEqual(0, (double)json["cameraRotationDeg"], 1e-9);
+        Assert.IsFalse((bool)json["mirrored"]);
         // tile05 and tile06 swapped in rig.yml: each maps cleanly, but sits a pitch from its centre.
         var swapped = new Dictionary<string, double[]>(centres);
         swapped["tile05"] = centres["tile06"];
@@ -455,6 +457,15 @@ public class LivePositionTests
         fit.ToCm(17, 9, out x, out y);
         Assert.AreEqual(Cm(17, 9)[0], x, 1e-9);
         Assert.AreEqual(Cm(17, 9)[1], y, 1e-9, "y up the arena, down the image");
+        Assert.AreEqual(0, fit.RotationDeg, 1e-9, "the image's right is the arena's +x");
+        Assert.IsFalse(fit.Mirrored, "the image's y running down is a camera looking down, not a mirror");
+        // A camera turned 90 degrees, and an arena wired end to end reversed (a mirror): each fitted with no error.
+        var turned = ArenaCoordinates.Fit(map, map.Tiles.ToDictionary(t => t, t => new[] { map.Region(t).CentroidY / 2, map.Region(t).CentroidX / 2 }));
+        Assert.AreEqual(90, turned.RotationDeg, 1e-9);
+        Assert.IsFalse(turned.Mirrored);
+        var reversed = ArenaCoordinates.Fit(map, map.Tiles.ToDictionary(t => t, t => new[] { 3 + map.Region(t).CentroidX / 2, map.Region(t).CentroidY / 2 }));
+        Assert.AreEqual(0, reversed.RmsErrorCm, 1e-9);
+        Assert.IsTrue(reversed.Mirrored);
         fit.ToCm(double.NaN, 9, out x, out y);
         Assert.IsTrue(double.IsNaN(x) && double.IsNaN(y));
         // Too few tiles with a centre, or all in one line, are refused.

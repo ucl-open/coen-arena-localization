@@ -47,6 +47,15 @@ public class ArenaCoordinates
     /// <summary>Gets each fitted tile's error, in cm: from its centre to where the fit puts its centroid.</summary>
     public IDictionary<string, double> TileErrorsCm { get; private set; }
 
+    /// <summary>Gets the fitted turn of the camera: the direction of the image's x axis on the arena's floor, in degrees
+    /// counter-clockwise from the arena's x (rig.yml's xCm), -180 to 180; 0 for a camera whose image's right is the arena's +x.</summary>
+    public double RotationDeg { get { return Math.Atan2(ay, ax) * 180 / Math.PI; } }
+
+    /// <summary>Gets whether the fit mirrors the image: true when the image, its y running down, maps onto the arena (y up)
+    /// without the flip a camera looking straight down gives. A turn and a mirror are both fitted with no error, so a whole
+    /// arena wired end to end reversed shows here, not in the error.</summary>
+    public bool Mirrored { get { return ax * by - bx * ay > 0; } }
+
     /// <summary>Gets the smallest distance between two fitted tiles' centres, in cm.</summary>
     public double SmallestPitchCm { get; private set; }
 
