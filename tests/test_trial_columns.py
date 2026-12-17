@@ -15,8 +15,8 @@ POSITIONS = yaml.safe_load((ROOT / "schemas" / "position-columns.yml").read_text
 
 def _fields(path: Path, cls: str) -> list[str]:
     source = path.read_text(encoding="utf-8")
-    body = re.search(r"public class " + cls + r"\s*\{(.*?)\n\}", source, re.S).group(1)
-    return re.findall(r"^\s{4}public (?:int|long|double|bool|string) (\w+);", body, re.M)
+    body = re.search(r"public class " + cls + r"\s*\{(.*?)\n\}", source, re.DOTALL).group(1)
+    return re.findall(r"^\s{4}public (?:int|long|double|bool|string) (\w+);", body, re.MULTILINE)
 
 
 def test_the_trial_columns_start_with_the_shared_block():
