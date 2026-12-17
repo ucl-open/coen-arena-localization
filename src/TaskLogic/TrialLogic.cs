@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using UclOpenCoenArenaLocalizationTask;
 using BuiltTrialCondition = CoenRigs.Trials.BuiltTrialCondition<UclOpenCoenArenaLocalizationTask.UclOpenCoenArenaLocalizationTaskParameters>;
 using TaskParameters = UclOpenCoenArenaLocalizationTask.UclOpenCoenArenaLocalizationTaskParameters;
@@ -426,6 +427,7 @@ public class TrialRules : ITrialRules<Trial, TileLight, TrialOutcome>
 {
     readonly TrialDraw draw;
     volatile StartZoneSpec currentStartZone;
+    readonly Subject<StartZoneSpec> startZoneDrawn = new Subject<StartZoneSpec>();
     volatile PositionSample position;
 
     /// <summary>The rules for a task file's text on the rig's arena (its tiles and spout valves); throws naming every problem.</summary>
@@ -456,6 +458,11 @@ public class TrialRules : ITrialRules<Trial, TileLight, TrialOutcome>
     /// <summary>The start zone of the trial drawn last (its tile and dwell; IsOff with none), null before the first: StartZone and StartGate read it.</summary>
     public StartZoneSpec CurrentStartZone { get { return currentStartZone; } }
 
+    /// <summary>Each draw's start zone, sent inside the draw (on the trial loop's thread, under its lock), once CurrentStartZone
+    /// is the new one and before the loop starts the trial's interval: StartGate closes the gate here for a new start zone, so
+    /// the interval never takes the gate the last zone left open.</summary>
+    public IObservable<StartZoneSpec> StartZoneDrawn { get { return startZoneDrawn; } }
+
     /// <summary>The camera's latest sample (RunTrials feeds it): the trial's mouseXPixels and mouseYPixels at its stimulus.</summary>
     public void SetPosition(PositionSample sample)
     {
@@ -466,6 +473,7 @@ public class TrialRules : ITrialRules<Trial, TileLight, TrialOutcome>
     {
         var trial = draw.Next(previous == null ? null : previous.Row.Value);
         currentStartZone = trial.StartZoneSpec;
+        startZoneDrawn.OnNext(currentStartZone);
         return trial;
     }
 

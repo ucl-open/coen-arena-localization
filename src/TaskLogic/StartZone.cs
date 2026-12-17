@@ -2,6 +2,7 @@ using Bonsai;
 using Bonsai.Harp;
 using System;
 using System.ComponentModel;
+using System.Reactive.Disposables;
 using System.Reactive.Linq;
 
 /// <summary>Where a trial starts: the tile the mouse must be in and for how long (a trial's startZone, TrialRules.CurrentStartZone);
@@ -76,6 +77,7 @@ public class PositionRow
     public int areaPixels;
     public bool found;
     public bool inStartZone;
+    internal StartZoneSpec zone;   // the start zone inStartZone was judged for (StartGate checks it is still the trial's); not a column
 }
 
 [Combinator]
@@ -94,7 +96,8 @@ public class StartZone
             var ruled = rules.Do(r => latestRules = r).IgnoreElements().Select(_ => default(Timestamped<PositionRow>));
             var rows = positions.Select(sample =>
             {
-                var open = gate.Update(sample, latestMap, latestRules == null ? null : latestRules.CurrentStartZone);
+                var zone = latestRules == null ? null : latestRules.CurrentStartZone;
+                var open = gate.Update(sample, latestMap, zone);
                 return Timestamped.Create(new PositionRow
                 {
                     frameId = sample.FrameId,
@@ -103,6 +106,7 @@ public class StartZone
                     areaPixels = sample.AreaPixels,
                     found = sample.Found,
                     inStartZone = open,
+                    zone = zone,
                 }, sample.HarpTime);
             });
             // The map and rules only set the latest; the rows end with the positions.
@@ -112,25 +116,48 @@ public class StartZone
 }
 
 [Combinator]
-[Description("The trial loop's start gate (RunTrials' startGate): false at once, then each change, open after a row with inStartZone or while the trial drawn last has no start zone (TrialRules.CurrentStartZone.IsOff), each checked at every row. Inputs: StartZone's rows and the rules.")]
+[Description("The trial loop's start gate (RunTrials' startGate): false at once, then after every row and at every draw. At each draw (TrialRules.StartZoneDrawn, inside the loop's draw, so before the new interval takes the gate's state): open for a trial with no start zone, closed for one whose start zone (tile or dwell) differs from the last trial's, and unchanged for the same zone. After each row: open while the trial drawn last has no start zone, else the row's inStartZone if it was judged for that trial's start zone. Inputs: StartZone's rows and the rules.")]
 [WorkflowElementCategory(ElementCategory.Combinator)]
 public class StartGate
 {
     public IObservable<bool> Process(IObservable<Timestamped<PositionRow>> source, IObservable<TrialRules> rules)
     {
-        return Observable.Defer(() =>
+        // No Merge and no lock around a send: a draw sends from inside the trial loop's lock, and a lock that a row's send held
+        // while waiting for the loop's could deadlock the two. The loop takes each value under its own lock and ignores repeats.
+        return Observable.Create<bool>(observer =>
         {
             TrialRules latest = null;
-            var ruled = rules.Do(r => latest = r).IgnoreElements().Select(_ => false);
-            var open = source.Select(row => row.Value.inStartZone || Off(latest));
-            return open.Publish(o => Observable.Merge(o, ruled.TakeUntil(o.LastOrDefaultAsync()))).StartWith(false).DistinctUntilChanged();
+            StartZoneSpec lastDrawn = null;
+            var draws = new SerialDisposable();
+            observer.OnNext(false);
+            var ruled = rules.Subscribe(r =>
+            {
+                latest = r;
+                draws.Disposable = r.StartZoneDrawn.Subscribe(zone =>
+                {
+                    var changed = !zone.SameAs(lastDrawn);
+                    lastDrawn = zone;
+                    if (zone.IsOff) observer.OnNext(true);
+                    else if (changed) observer.OnNext(false);
+                });
+            }, observer.OnError);
+            var rows = source.Subscribe(row =>
+            {
+                var open = Open(row.Value, latest);
+                observer.OnNext(open);
+                // A draw between the judgement and the send: the gate closes again at once, for the new trial's zone.
+                if (open && !Open(row.Value, latest)) observer.OnNext(false);
+            }, observer.OnError, observer.OnCompleted);
+            return new CompositeDisposable(rows, ruled, draws);
         });
     }
 
-    /// <summary>Whether the trial drawn last has no start zone: false before the rules or the first draw.</summary>
-    public static bool Off(TrialRules rules)
+    /// <summary>Whether the gate is open after <paramref name="row"/> for the trial drawn last: always with no start zone, else
+    /// the row's inStartZone if it was judged for that trial's start zone; false before the rules or the first draw.</summary>
+    public static bool Open(PositionRow row, TrialRules rules)
     {
         var zone = rules == null ? null : rules.CurrentStartZone;
-        return zone != null && zone.IsOff;
+        if (zone == null) return false;
+        return zone.IsOff || (row.inStartZone && zone.SameAs(row.zone));
     }
 }

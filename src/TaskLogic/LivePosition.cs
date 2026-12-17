@@ -1,10 +1,12 @@
 using Bonsai;
 using Bonsai.Harp;
+using CoenRigs.Trials;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Reactive.Linq;
+using LabEvent = CoenRigs.Trials.TrialEvent<Trial, TileLight, TrialOutcome>;
 
 /// <summary>
 /// The overhead camera's pixels as arena cm, fitted once from the tile map: each tile's centroid in pixels (TileMap) against
@@ -159,14 +161,16 @@ public class LivePosition
     public double mouseXCm = double.NaN;     // in cm, growing to the right of the overhead camera's image (rig.yml's xCm); NaN when not found
     public double mouseYCm = double.NaN;     // in cm, growing down the overhead camera's image (rig.yml's yCm); NaN when not found
     public bool inStartZone;                 // the row's inStartZone: the mouse has dwelt in the trial's start tile
+    public double startWaitSeconds = double.NaN;  // seconds on the Harp clock the trial drawn last has waited to start since its interval ended (StartWait); NaN when none waits
 
     /// <summary>The members main.bonsai's Status reports, in order: every public field.</summary>
-    public const string Metrics = "mouseTile,mouseXCm,mouseYCm,inStartZone";
+    public const string Metrics = "mouseTile,mouseXCm,mouseYCm,inStartZone,startWaitSeconds";
 
-    /// <summary>The live position of one position row, with the map and fit as they are now (either null: no tile, no cm).</summary>
-    public static LivePosition Of(PositionRow row, TileMap map, ArenaCoordinates coordinates)
+    /// <summary>The live position of one position row, with the map and fit as they are now (either null: no tile, no cm) and the
+    /// start wait at the row's time.</summary>
+    public static LivePosition Of(PositionRow row, TileMap map, ArenaCoordinates coordinates, double startWaitSeconds)
     {
-        var live = new LivePosition { inStartZone = row.inStartZone };
+        var live = new LivePosition { inStartZone = row.inStartZone, startWaitSeconds = startWaitSeconds };
         if (!row.found) return live;
         if (map != null) live.mouseTile = map.TileAt(row.xPixels, row.yPixels);
         if (coordinates != null) coordinates.ToCm(row.xPixels, row.yPixels, out live.mouseXCm, out live.mouseYCm);
@@ -174,8 +178,37 @@ public class LivePosition
     }
 }
 
+/// <summary>
+/// How long the trial drawn last has waited to start, for Rig Control's live panel: from its interval's end (the Iti event's time
+/// plus its itiSeconds, QuietWait.Earliest: this task's trials have no lead, no laser and no cue before the stimulus) to now, while
+/// it has not started: the row's quietWaitSeconds as it grows, the wait for the lick quiet period and the start zone. NaN in the
+/// interval, from the trial's start, after the stop and for a trial with no start zone. Thread-safe: the trial events and the
+/// camera's rows come on their own threads.
+/// </summary>
+public class StartWait
+{
+    readonly object sync = new object();
+    double intervalEnd = double.NaN;   // the waiting trial's interval end; NaN when no trial with a start zone waits
+
+    /// <summary>The wait after a trial event: its Iti sets the interval's end, its Start and the Stopping end the wait.</summary>
+    public void Add(LabEvent e)
+    {
+        lock (sync)
+        {
+            if (e.Kind == TrialEventKind.Iti) intervalEnd = string.IsNullOrEmpty(e.Trial.startZoneTile) ? double.NaN : e.Seconds + e.Trial.itiSeconds;
+            else if (e.Kind == TrialEventKind.Start || e.Kind == TrialEventKind.Stopping) intervalEnd = double.NaN;
+        }
+    }
+
+    /// <summary>The wait at Harp time <paramref name="now"/>, in seconds; NaN when no trial waits or its interval has not ended.</summary>
+    public double At(double now)
+    {
+        lock (sync) return now >= intervalEnd ? now - intervalEnd : double.NaN;
+    }
+}
+
 [Combinator]
-[Description("Where the mouse is now, a few times a second for Rig Control's live panel (not every frame): the first position row at or after each IntervalSeconds of Harp time, as a LivePosition (its tile by the tile map, its place in arena cm by ArenaCoordinates, fitted once the map and the arena's tile centres are in, and inStartZone). Inputs: StartZone's rows, the tile map and the arena's layout (ArenaNames, with each tile's centre). A tile map that cannot give cm stops the workflow, naming why.")]
+[Description("Where the mouse is now, a few times a second for Rig Control's live panel (not every frame): the first position row at or after each IntervalSeconds of Harp time, as a LivePosition (its tile by the tile map, its place in arena cm by ArenaCoordinates, fitted once the map and the arena's tile centres are in, inStartZone, and startWaitSeconds by StartWait). Inputs: StartZone's rows, the tile map, the arena's layout (ArenaNames, with each tile's centre) and the trial events (RunTrials'). A tile map that cannot give cm stops the workflow, naming why.")]
 [WorkflowElementCategory(ElementCategory.Combinator)]
 public class LivePositions
 {
@@ -187,7 +220,7 @@ public class LivePositions
     [Description("The Harp time between two live positions, in seconds, above 0 (0.25: four a second).")]
     public double IntervalSeconds { get; set; }
 
-    public IObservable<LivePosition> Process(IObservable<Timestamped<PositionRow>> rows, IObservable<TileMap> map, IObservable<ArenaLayout> layout)
+    public IObservable<LivePosition> Process(IObservable<Timestamped<PositionRow>> rows, IObservable<TileMap> map, IObservable<ArenaLayout> layout, IObservable<LabEvent> trials)
     {
         return Observable.Defer(() =>
         {
@@ -203,14 +236,17 @@ public class LivePositions
             };
             var mapped = map.Do(m => { latestMap = m; coordinates = null; fit(); }).IgnoreElements().Select(_ => default(LivePosition));
             var laid = layout.Do(l => { latestLayout = l; coordinates = null; fit(); }).IgnoreElements().Select(_ => default(LivePosition));
+            var wait = new StartWait();
+            var waited = trials.Do(wait.Add).IgnoreElements().Select(_ => default(LivePosition));
             var live = rows.Where(row =>
             {
                 if (row.Seconds < next) return false;
                 next = row.Seconds + interval;
                 return true;
-            }).Select(row => LivePosition.Of(row.Value, latestMap, coordinates));
-            // The map and layout only set the latest; the live positions end with the rows.
-            return live.Publish(l => Observable.Merge(l, mapped.TakeUntil(l.LastOrDefaultAsync()), laid.TakeUntil(l.LastOrDefaultAsync())));
+            }).Select(row => LivePosition.Of(row.Value, latestMap, coordinates, wait.At(row.Seconds)));
+            // The map, layout and trial events only set the latest; the live positions end with the rows.
+            return live.Publish(l => Observable.Merge(l, mapped.TakeUntil(l.LastOrDefaultAsync()), laid.TakeUntil(l.LastOrDefaultAsync()),
+                waited.TakeUntil(l.LastOrDefaultAsync())));
         });
     }
 }
