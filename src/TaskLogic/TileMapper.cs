@@ -421,7 +421,8 @@ public class TileMapping
     /// The most of a tile's lit pixels that earlier tiles may already have lit, as a fraction of its lit pixels: a row or column
     /// of camera pixels shared along a border (a tile 40 pixels across shares 1/40 along one side), not a tile lit where another
     /// is (crossed wiring lights most of the same pixels). A fixed value until rig.yml's ledArena tileMapping can carry one,
-    /// which is a lib-coen-rigs change.
+    /// which is a lib-coen-rigs change. The arena preflight judges by the same number and by MinZoneMedianFraction
+    /// (coen-qc-preflight-rig config\thresholds.yml): the two repos move together.
     /// </summary>
     public const double MaxSharedLitFraction = 0.05;
 
