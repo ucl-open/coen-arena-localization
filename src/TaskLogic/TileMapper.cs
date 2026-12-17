@@ -221,7 +221,8 @@ public class TileMap
             // The pixel-to-cm fit's error at the tile centres (ArenaCoordinates), each tile's beside it.
             map.Add("fitRmsErrorCm", Coordinates.RmsErrorCm);
             map.Add("fitMaxErrorAllowedCm", Coordinates.MaxErrorCm);
-            // Named as the arena preflight's record names them: a whole arena reversed fits with no error, only these show it.
+            // Named as the arena preflight's record names them. An upright camera reads about 0 and false; a whole 5 x 5 arena
+            // wired reversed fits with no error as a half turn (about 180, false), as a camera turned round does.
             map.Add("cameraRotationDeg", Coordinates.RotationDeg);
             map.Add("mirrored", Coordinates.Mirrored);
             foreach (var row in rows)
@@ -249,7 +250,8 @@ public class TileMapStep
 /// Mapping the tiles, apart from Bonsai so a test can run it, one camera frame at a time: every tile off, then each tile in
 /// turn lit white for SettleFrames frames, its mask (each pixel above Threshold, LitRegion.Above) taken on the last, then every tile off for
 /// SettleFrames frames; after the last tile, the map (TileMap: each tile's zone the hull of its lit pixels). A tile with no pixel
-/// above Threshold, or more than MaxSharedLitFraction of whose pixels another tile has already taken, stops the mapping, naming it.
+/// above Threshold, or more than MaxSharedLitFraction of whose pixels another tile has already taken, or whose zone is under
+/// MinZoneMedianFraction of the median tile's, stops the mapping, naming it.
 /// </summary>
 public class TileMapping
 {
@@ -317,6 +319,9 @@ public class TileMapping
         }
         done = true;
         var map = new TileMap(tiles, labels);
+        // Before Ready: a patch bright with every tile off across a tile's edge leaves part of it no tile's.
+        var small = SmallZones(map);
+        if (small != null) throw new InvalidOperationException("TileMapper: " + small + ".");
         if (centresCm != null)
         {
             // Before Ready: swapped tiles map cleanly but put the live cm wrong.
@@ -335,6 +340,22 @@ public class TileMapping
     /// which is a lib-coen-rigs change.
     /// </summary>
     public const double MaxSharedLitFraction = 0.05;
+
+    /// <summary>The least a tile's zone pixel count may be, as a fraction of the median across tiles: a first guess, to check on the arena.</summary>
+    public const double MinZoneMedianFraction = 0.7;
+
+    // Why some tiles' zones are under MinZoneMedianFraction of the median zone, naming them and their pixel counts, or null.
+    static string SmallZones(TileMap map)
+    {
+        var counts = map.Tiles.Select(t => map.Region(t).ZonePixelCount).OrderBy(c => c).ToList();
+        int n = counts.Count;
+        double median = n % 2 == 1 ? counts[n / 2] : (counts[n / 2 - 1] + counts[n / 2]) / 2.0;
+        var small = map.Tiles.Select(map.Region).Where(r => r.ZonePixelCount < MinZoneMedianFraction * median).ToList();
+        if (small.Count == 0) return null;
+        return string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "{0} {1} under {2:0%} of the median tile's zone ({3:0.#} pixels): a patch bright with every tile off (a reflection, a status light) across a tile's edge takes part of it from the tile, or the tile is dim or partly hidden. Remove the light or reflection, check the tile at the arena preflight, or lower rig.yml's ledArena tileMapping.threshold",
+            string.Join(", ", small.Select(r => r.Tile + " (" + r.ZonePixelCount + " zone pixels)")), small.Count == 1 ? "is" : "are", MinZoneMedianFraction, median);
+    }
 
     // The lit tile's pixels above the threshold (LitRegion.Above) take its label (LitLabels.Add), a pixel an earlier tile took
     // staying the earlier's; none lit, or more shared than MaxSharedLitFraction, stops the mapping.

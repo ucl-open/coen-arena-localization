@@ -52,8 +52,9 @@ public class ArenaCoordinates
     public double RotationDeg { get { return Math.Atan2(ay, ax) * 180 / Math.PI; } }
 
     /// <summary>Gets whether the fit mirrors the image: true when the image, its y running down, maps onto the arena (y up)
-    /// without the flip a camera looking straight down gives. A turn and a mirror are both fitted with no error, so a whole
-    /// arena wired end to end reversed shows here, not in the error.</summary>
+    /// without the flip a camera looking straight down gives. An upright camera reads false, with RotationDeg about 0. A turn
+    /// and a mirror are both fitted with no error. A whole 5 x 5 arena wired end to end reversed is a half turn, not a mirror:
+    /// it reads false here and RotationDeg about 180, as a camera turned round does, so only the arena preflight tells them apart.</summary>
     public bool Mirrored { get { return ax * by - bx * ay > 0; } }
 
     /// <summary>Gets the smallest distance between two fitted tiles' centres, in cm.</summary>
