@@ -37,6 +37,9 @@ public class TileMap
 {
     readonly int[] zones;
     readonly string[] tiles;
+    readonly List<long[]>[] hulls;   // each tile's lit pixels' convex hull, its vertices in pixels
+    readonly List<long[]> arenaHull;  // the hull of every tile's hull
+    readonly bool[] arena;
     readonly Dictionary<string, TileRegion> regions = new Dictionary<string, TileRegion>();
 
     /// <summary>The map of <paramref name="labels"/>, each pixel 0 or a 1-based index into <paramref name="tiles"/>; every tile
@@ -89,17 +92,73 @@ public class TileMap
             found[i].CentroidY = sumY[i] / found[i].PixelCount;
             regions.Add(tiles[i], found[i]);
         }
-        zones = Zones(all, found, edges);
+        hulls = edges.Select(Hull).ToArray();
+        zones = Zones(all, found);
         foreach (var label in zones) if (label > 0) found[label - 1].ZonePixelCount++;
+        arenaHull = Hull(hulls.SelectMany(h => h).ToList());
+        var pitch = double.PositiveInfinity;
+        for (int i = 0; i < found.Length; i++)
+            for (int j = i + 1; j < found.Length; j++)
+                pitch = Math.Min(pitch, Math.Sqrt(Distance(found[i], found[j].CentroidX, found[j].CentroidY)));
+        ArenaMarginPixels = double.IsInfinity(pitch) ? 0 : ArenaMarginPitchFraction * pitch;
+        arena = ArenaMask(arenaHull, ArenaMarginPixels);
     }
 
+    /// <summary>How far past the tiles' hull the arena reaches, as a fraction of the smallest distance between two tiles' lit
+    /// centroids (the tile pitch): a first guess, to check on the arena.</summary>
+    public const double ArenaMarginPitchFraction = 0.5;
+
+    // Each pixel inside the hull or within margin of it: the arena, where MouseTracker looks for the mouse.
+    bool[] ArenaMask(List<long[]> hull, double margin)
+    {
+        var mask = new bool[Width * Height];
+        int left = (int)Math.Max(0, Math.Floor(hull.Min(p => p[0]) - margin)), right = (int)Math.Min(Width - 1, Math.Ceiling(hull.Max(p => p[0]) + margin));
+        int top = (int)Math.Max(0, Math.Floor(hull.Min(p => p[1]) - margin)), bottom = (int)Math.Min(Height - 1, Math.Ceiling(hull.Max(p => p[1]) + margin));
+        for (int y = top; y <= bottom; y++)
+        {
+            for (int x = left; x <= right; x++)
+            {
+                mask[y * Width + x] = (hull.Count >= 3 && Inside(hull, x, y)) || EdgeDistance(hull, x, y) <= margin;
+            }
+        }
+        return mask;
+    }
+
+    // The distance from the pixel to the nearest edge (or point) of the hull.
+    static double EdgeDistance(List<long[]> hull, long x, long y)
+    {
+        var best = double.PositiveInfinity;
+        for (int k = 0; k < hull.Count; k++)
+        {
+            long[] a = hull[k], b = hull[(k + 1) % hull.Count];
+            double dx = b[0] - a[0], dy = b[1] - a[1], length = dx * dx + dy * dy;
+            var t = length == 0 ? 0 : Math.Max(0, Math.Min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / length));
+            double ex = a[0] + t * dx - x, ey = a[1] + t * dy - y;
+            best = Math.Min(best, ex * ex + ey * ey);
+        }
+        return Math.Sqrt(best);
+    }
+
+    /// <summary>Gets how far past the tiles' hull the arena reaches, in pixels: ArenaMarginPitchFraction of the tile pitch.</summary>
+    public double ArenaMarginPixels { get; private set; }
+
+    /// <summary>Whether the pixel (<paramref name="x"/>, <paramref name="y"/>) is in the arena: inside the hull of every tile's
+    /// zone or within ArenaMarginPixels of it.</summary>
+    public bool InArena(int x, int y)
+    {
+        return x >= 0 && y >= 0 && x < Width && y < Height && arena[y * Width + x];
+    }
+
+    /// <summary>The arena's pixels as a mask, row by row (Width a row), for BlobFinder; shared, so not to be changed.</summary>
+    internal bool[] Arena { get { return arena; } }
+
     // The lit labels, then each tile's hull over the pixels no tile lit; a pixel in two hulls to the nearer lit centroid.
-    int[] Zones(int[] lit, TileRegion[] found, List<long[]>[] edges)
+    int[] Zones(int[] lit, TileRegion[] found)
     {
         var zone = (int[])lit.Clone();
         for (int i = 0; i < found.Length; i++)
         {
-            var hull = Hull(edges[i]);
+            var hull = hulls[i];
             var r = found[i];
             for (int y = r.Top; y <= r.Bottom; y++)
             {
@@ -115,7 +174,7 @@ public class TileMap
         return zone;
     }
 
-    static double Distance(TileRegion r, int x, int y)
+    static double Distance(TileRegion r, double x, double y)
     {
         return (x - r.CentroidX) * (x - r.CentroidX) + (y - r.CentroidY) * (y - r.CentroidY);
     }
@@ -202,8 +261,26 @@ public class TileMap
         return px < 0 || py < 0 || px >= Width || py >= Height ? 0 : zones[(int)py * Width + (int)px];
     }
 
-    /// <summary>Settings_TileMap's text: the image size and each tile's name, lit pixel count, zone pixel count, centroid and
-    /// bounding box (of its lit pixels).</summary>
+    /// <summary>Gets <paramref name="tile"/>'s zone hull's vertices, each {x, y} in whole pixels, in turn: a pixel is in the hull
+    /// when on it or inside it. A pixel lit by one tile stays its tile's, and an unlit one in two hulls goes to the nearer lit
+    /// centroid, so the hulls and centroids rebuild the zones.</summary>
+    public int[][] ZoneHull(string tile)
+    {
+        Region(tile);
+        return Vertices(hulls[Array.IndexOf(tiles, tile)]);
+    }
+
+    /// <summary>Gets the arena's hull (every tile's zone hull's), its vertices {x, y} in pixels; the arena reaches
+    /// ArenaMarginPixels past it.</summary>
+    public int[][] ArenaHull { get { return Vertices(arenaHull); } }
+
+    static int[][] Vertices(List<long[]> hull)
+    {
+        return hull.Select(p => new[] { (int)p[0], (int)p[1] }).ToArray();
+    }
+
+    /// <summary>Settings_TileMap's text: the image size, the arena's hull and margin, and each tile's name, lit pixel count,
+    /// zone pixel count, centroid, bounding box (of its lit pixels) and zone hull; with the fit, its coefficients and error.</summary>
     public string Json()
     {
         var rows = tiles.Select(t => regions[t]).Select(r => new Dictionary<string, object>
@@ -214,15 +291,22 @@ public class TileMap
             { "centroidXPixels", r.CentroidX },
             { "centroidYPixels", r.CentroidY },
             { "boundingBox", new Dictionary<string, int> { { "left", r.Left }, { "top", r.Top }, { "right", r.Right }, { "bottom", r.Bottom } } },
+            { "zoneHullPixels", ZoneHull(r.Tile) },
         }).ToList();
-        var map = new Dictionary<string, object> { { "imageWidthPixels", Width }, { "imageHeightPixels", Height } };
+        var map = new Dictionary<string, object>
+        {
+            { "imageWidthPixels", Width }, { "imageHeightPixels", Height },
+            { "arenaHullPixels", ArenaHull }, { "arenaMarginPixels", ArenaMarginPixels },
+        };
         if (Coordinates != null)
         {
-            // The pixel-to-cm fit's error at the tile centres (ArenaCoordinates), each tile's beside it.
+            // The pixel-to-cm fit (ArenaCoordinates) and its error at the tile centres, each tile's beside it.
+            map.Add("fitPixelToCm", Coordinates.PixelToCm);
             map.Add("fitRmsErrorCm", Coordinates.RmsErrorCm);
             map.Add("fitMaxErrorAllowedCm", Coordinates.MaxErrorCm);
-            // Named as the arena preflight's record names them. An upright camera reads about 0 and false; a whole 5 x 5 arena
-            // wired reversed fits with no error as a half turn (about 180, false), as a camera turned round does.
+            // As app-rig-control's LED map (led_map.py) gives them, xCm to the right and yCm down the image. An upright camera
+            // reads about 0 and false; a whole 5 x 5 arena wired reversed fits with no error as a half turn (about 180, false),
+            // as a camera turned round does.
             map.Add("cameraRotationDeg", Coordinates.RotationDeg);
             map.Add("mirrored", Coordinates.Mirrored);
             foreach (var row in rows)
@@ -353,7 +437,7 @@ public class TileMapping
         var small = map.Tiles.Select(map.Region).Where(r => r.ZonePixelCount < MinZoneMedianFraction * median).ToList();
         if (small.Count == 0) return null;
         return string.Format(System.Globalization.CultureInfo.InvariantCulture,
-            "{0} {1} under {2:0%} of the median tile's zone ({3:0.#} pixels): a patch bright with every tile off (a reflection, a status light) across a tile's edge takes part of it from the tile, or the tile is dim or partly hidden. Remove the light or reflection, check the tile at the arena preflight, or lower rig.yml's ledArena tileMapping.threshold",
+            "{0} {1} under {2:0%} of the median tile's zone ({3:0.#} pixels): something covered the tile's edge while it was lit (the mouse or a hand), a patch bright with every tile off (a reflection, a status light) across its edge takes part of it from the tile, or the tile is dim. Take the mouse or hand off and launch again, remove the light or reflection, check the tile at the arena preflight, or lower rig.yml's ledArena tileMapping.threshold",
             string.Join(", ", small.Select(r => r.Tile + " (" + r.ZonePixelCount + " zone pixels)")), small.Count == 1 ? "is" : "are", MinZoneMedianFraction, median);
     }
 
