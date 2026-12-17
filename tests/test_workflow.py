@@ -199,3 +199,14 @@ def test_no_wall_clock_wait_inside_task_logic():
 def test_every_harp_delay_runs_on_the_timestamp_clock():
     _, off = lint.harp_delays_off_the_clock(WORKFLOW)
     assert off == []
+
+def test_the_tile_mapper_is_given_the_tile_centres_so_a_swapped_tile_stops_it_before_ready():
+    # TileMapper fits the map to rig.yml's tile centres (ArenaLayout.CentreList) and refuses a tile far off its centre.
+    assert '<Property Name="TileCentres" Selector="CentreList" />' in TEXT
+
+
+def test_deploy_names_only_what_the_repo_has():
+    # As the dome tasks' deploy.ps1: the Python environment only, no rig.yml template or rig folder of its own.
+    text = (ROOT / "scripts" / "deploy.ps1").read_text(encoding="utf-8")
+    for gone in ("examples/rig.py", "rig-template.yml", "C:\\RigConfigs"):
+        assert gone not in text
