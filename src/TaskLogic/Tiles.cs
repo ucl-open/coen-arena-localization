@@ -123,7 +123,7 @@ public class ArenaNames
 /// <summary>Each <see cref="TileLight"/> as the LED arena's frame against its rig.yml entry (LedFrame.FromTiles): the tile lit
 /// in its colour, every other LED off; off, every LED off.</summary>
 [Combinator]
-[Description("Each TileLight with the LED arena (WithLatestFrom LedArena-Main) as the arena's frame (lib-coen-rigs LedFrame.FromTiles against its rig.yml entry): the tile lit in its colour, every other LED off; off, every LED off. Send it into LedArena-Main.Commands.")]
+[Description("Each TileLight with the LED arena (WithLatestFrom LedArena-Main) as the arena's frame (lib-coen-rigs LedFrame.FromTiles against its rig.yml entry): the tile lit in its colour, every other LED off; off, every LED off; at the light's Brightness when it has one (the tile mapping's), else at the brightness in force. Send it into LedArena-Main.Commands.")]
 [WorkflowElementCategory(ElementCategory.Transform)]
 public class ArenaFrame
 {
@@ -132,10 +132,11 @@ public class ArenaFrame
         return source.Select(pair => Frame(pair.Item1, pair.Item2.Settings));
     }
 
-    /// <summary>The frame showing <paramref name="light"/> on <paramref name="arena"/>.</summary>
+    /// <summary>The frame showing <paramref name="light"/> on <paramref name="arena"/>, at the light's Brightness when it has one.</summary>
     public static LedFrame Frame(TileLight light, LedArena arena)
     {
-        return LedFrame.FromTiles(arena, light.Tile, (byte)light.Red, (byte)light.Green, (byte)light.Blue);
+        var frame = LedFrame.FromTiles(arena, light.Tile, (byte)light.Red, (byte)light.Green, (byte)light.Blue);
+        return light.Brightness > 0 ? frame.WithBrightness((byte)light.Brightness) : frame;
     }
 }
 
@@ -170,12 +171,23 @@ public class TileLight
     /// <summary>Gets the blue, 0 to 255.</summary>
     public int Blue { get; private set; }
 
+    /// <summary>Gets the arena's brightness to show it at, 1 to 255 (lib-coen-rigs LedFrame.WithBrightness); 0, as every trial's
+    /// light, keeps the brightness in force, rig.yml's ledArena brightness unless the tile mapping changed it.</summary>
+    public int Brightness { get; private set; }
+
+    /// <summary>A copy shown at <paramref name="brightness"/>, 0 to 255 (0 keeps the brightness in force).</summary>
+    public TileLight WithBrightness(int brightness)
+    {
+        if (brightness < 0 || brightness > 255) throw new ArgumentException("TileLight: brightness must be 0 to 255, not " + brightness + ".");
+        return new TileLight(Tile, Red, Green, Blue) { Brightness = brightness };
+    }
+
     /// <summary>Gets whether every tile is off.</summary>
     public bool IsOff { get { return Tile.Length == 0; } }
 
     public override string ToString()
     {
-        return IsOff ? "off" : string.Format("{0} ({1}, {2}, {3})", Tile, Red, Green, Blue);
+        return (IsOff ? "off" : string.Format("{0} ({1}, {2}, {3})", Tile, Red, Green, Blue)) + (Brightness > 0 ? " at brightness " + Brightness : "");
     }
 }
 

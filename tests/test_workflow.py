@@ -70,7 +70,7 @@ def test_the_tiles_are_mapped_before_ready_once_the_arena_is_up():
     assert _into(nodes, edges, arena_up) == {"Source1": "ReadyStages"}
     mapped = {p.get("Name"): p.get("Selector") for a, b, _ in edges if b == mapper and nodes[a].get(XSI) == "PropertyMapping"
               for p in nodes[a].iter(W + "Property")}
-    assert mapped == {"Threshold": "Settings.TileMapping.Threshold", "SettleFrames": "Settings.TileMapping.SettleFrames", "Tiles": "TileList",
+    assert mapped == {"Brightness": "Settings.Brightness", "SettleFrames": "Settings.TileMapping.SettleFrames", "Tiles": "TileList",
                       "TileCentres": "CentreList"}
     # The map, once, announced as TilesMapped, the stage ArenaHardware's ReadyGate waits for with LabClockChecked.
     stages = [c.findtext("{clr-namespace:CoenRigs.Core;assembly=CoenRigs.Core}Stage") for c in MAIN.iter(W + "Combinator") if c.get(XSI) == "core:AnnounceStage"]

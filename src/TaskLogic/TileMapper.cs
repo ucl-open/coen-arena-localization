@@ -225,6 +225,9 @@ public class TileMap
     /// null for a map made without centres.</summary>
     public ArenaCoordinates Coordinates { get; internal set; }
 
+    /// <summary>Gets the brightness and grey levels the map was made at (TileMapping); null for a map made from labels alone.</summary>
+    public TileMapLevels Levels { get; internal set; }
+
     /// <summary>Gets the tiles mapped, in the order they were lit.</summary>
     public IList<string> Tiles { get { return Array.AsReadOnly(tiles); } }
 
@@ -298,6 +301,21 @@ public class TileMap
             { "imageWidthPixels", Width }, { "imageHeightPixels", Height },
             { "arenaHullPixels", ArenaHull }, { "arenaMarginPixels", ArenaMarginPixels },
         };
+        if (Levels != null)
+        {
+            // How the tiles were seen (TileMapping): the brightness they were lit at and the grey level they were cut at.
+            map.Add("rigBrightness", Levels.RigBrightness);
+            map.Add("mappingBrightness", Levels.MappingBrightness);
+            map.Add("darkLevel", Levels.DarkLevel);
+            map.Add("peakMargin", Levels.PeakMargin);
+            map.Add("dimmestTilePeak", Levels.DimmestPeak);
+            map.Add("mappingThreshold", Levels.Threshold);
+            foreach (var row in rows)
+            {
+                int peak;
+                if (Levels.Peaks.TryGetValue((string)row["tile"], out peak)) row.Add("peakGrey", peak);
+            }
+        }
         if (Coordinates != null)
         {
             // The pixel-to-cm fit (ArenaCoordinates) and its error at the tile centres, each tile's beside it.
@@ -320,66 +338,177 @@ public class TileMap
     }
 }
 
+/// <summary>The brightness and grey levels a map was made at (TileMapping), written in Settings_TileMap.</summary>
+public class TileMapLevels
+{
+    /// <summary>Gets rig.yml's ledArena brightness, the trials' and the one set back after the mapping.</summary>
+    public int RigBrightness { get; internal set; }
+
+    /// <summary>Gets the brightness the tiles were lit at for the map, rig.yml's or the first rung above it that showed every tile.</summary>
+    public int MappingBrightness { get; internal set; }
+
+    /// <summary>Gets the all-off frame's dark level: the lowest grey level with no spot of MinSpotPixels above it.</summary>
+    public int DarkLevel { get; internal set; }
+
+    /// <summary>Gets how far above the dark level each tile's peak had to be.</summary>
+    public int PeakMargin { get; internal set; }
+
+    /// <summary>Gets the dimmest tile's peak grey level at the mapping brightness.</summary>
+    public int DimmestPeak { get; internal set; }
+
+    /// <summary>Gets the grey level the tiles were cut at: halfway between the dark level and the dimmest peak, at most 254.</summary>
+    public int Threshold { get; internal set; }
+
+    /// <summary>Gets each tile's peak grey level at the mapping brightness.</summary>
+    public IDictionary<string, int> Peaks { get; internal set; }
+}
+
 /// <summary>One step of the mapping: the arena command to send now (null for none) and, once, the finished map.</summary>
 public class TileMapStep
 {
-    /// <summary>Gets the arena command to send now (a tile lit white, or every tile off); null with none.</summary>
+    /// <summary>Gets the arena command to send now (a tile lit white at the mapping's brightness, or every tile off); null with
+    /// none. The last step's is every tile off at rig.yml's brightness.</summary>
     public TileLight Light { get; internal set; }
 
     /// <summary>Gets the finished map, on the last step only; null before.</summary>
     public TileMap Map { get; internal set; }
 }
 
+/// <summary>The lit spots in an 8-bit grey frame, as the LED map's calibration (coen-qc-calibrate-led-map) finds them: runs of
+/// 8-connected pixels above a grey level, a run under a smallest size (a hot pixel) not counted.</summary>
+public static class LitSpots
+{
+    /// <summary>The brightest pixel of any spot of at least <paramref name="minPixels"/> pixels above <paramref name="level"/>;
+    /// 0 with none. The frame is <paramref name="width"/> bytes a row.</summary>
+    public static int Peak(byte[] gray, int width, int height, int level, int minPixels)
+    {
+        var seen = new bool[width * height];
+        var stack = new Stack<int>();
+        int best = 0;
+        for (int start = 0; start < width * height; start++)
+        {
+            if (seen[start] || gray[start] <= level) continue;
+            int count = 0, peak = 0;
+            seen[start] = true;
+            stack.Push(start);
+            while (stack.Count > 0)
+            {
+                int at = stack.Pop(), x = at % width, y = at / width;
+                count++;
+                peak = Math.Max(peak, gray[at]);
+                for (int ny = Math.Max(0, y - 1); ny <= Math.Min(height - 1, y + 1); ny++)
+                {
+                    for (int nx = Math.Max(0, x - 1); nx <= Math.Min(width - 1, x + 1); nx++)
+                    {
+                        int next = ny * width + nx;
+                        if (seen[next] || gray[next] <= level) continue;
+                        seen[next] = true;
+                        stack.Push(next);
+                    }
+                }
+            }
+            if (count >= minPixels) best = Math.Max(best, peak);
+        }
+        return best;
+    }
+
+    /// <summary>The frame's dark level: the lowest grey level, 0 to 254, with no spot of <paramref name="minPixels"/> or more
+    /// above it, so a few hot pixels do not count; 255 when there is one at every level.</summary>
+    public static int DarkLevel(byte[] gray, int width, int height, int minPixels)
+    {
+        // A spot above a level lies inside one above any lower level, so the levels with none are one run up to 254.
+        if (Peak(gray, width, height, 254, minPixels) > 0) return 255;
+        int low = 0, high = 254;
+        while (low < high)
+        {
+            int mid = (low + high) / 2;
+            if (Peak(gray, width, height, mid, minPixels) > 0) low = mid + 1;
+            else high = mid;
+        }
+        return low;
+    }
+}
+
 /// <summary>
-/// Mapping the tiles, apart from Bonsai so a test can run it, one camera frame at a time: every tile off, then each tile in
-/// turn lit white for SettleFrames frames, its mask (each pixel above Threshold, LitRegion.Above) taken on the last, then every tile off for
-/// SettleFrames frames; after the last tile, the map (TileMap: each tile's zone the hull of its lit pixels). A tile with no pixel
-/// above Threshold, or more than MaxSharedLitFraction of whose pixels another tile has already taken, or whose zone is under
-/// MinZoneMedianFraction of the median tile's, stops the mapping, naming it.
+/// Mapping the tiles, apart from Bonsai so a test can run it, one camera frame at a time, each command held SettleFrames frames
+/// before its frame is read. Every tile off: that frame's dark level D (LitSpots.DarkLevel). Then each tile lit white alone at
+/// rig.yml's brightness, every tile off between, the off frame before each tile its background (a pixel bright with every tile
+/// off is no tile's). A tile whose lit pixels (above D, background left out) peak under D + PeakMargin starts the tiles again
+/// at the next brightness of Ladder above rig.yml's; at 255, every tile is lit and any still dim stops the mapping. Once every
+/// tile peaks at least PeakMargin above D, the threshold T is halfway between D and the dimmest tile's peak (at most 254), each
+/// tile's pixels above T (background at T left out) are its lit pixels, and the map is made (TileMap: each tile's zone the hull
+/// of its lit pixels), its last step every tile off at rig.yml's brightness, so the trials are shown at it. A tile that shares
+/// more than MaxSharedLitFraction of its pixels with an earlier one, or whose zone is under MinZoneMedianFraction of the median
+/// tile's, stops the mapping, naming it.
 /// </summary>
 public class TileMapping
 {
+    /// <summary>The brightnesses the mapping may light the tiles at, dimmest first, as the LED map's calibration tries them; it
+    /// starts at rig.yml's and takes only those above it.</summary>
+    public static readonly int[] Ladder = { 1, 2, 4, 8, 16, 32, 64, 128, 255 };
+
     readonly string[] tiles;
-    readonly int threshold;
+    readonly int rigBrightness;
     readonly int settleFrames;
+    readonly int peakMargin;
+    readonly int minSpotPixels;
+    readonly int[] rungs;
     readonly IDictionary<string, double[]> centresCm;
-    LitLabels labels;
-    LitRegion background;   // the pixels bright in the all-off frame before the tile lit now
+    readonly byte[][] offFrames;   // each tile's all-off frame before it, at this rung
+    readonly byte[][] litFrames;   // each tile's lit frame, at this rung
+    readonly int[] peaks;
+    readonly List<int> dim = new List<int>();   // at the last rung, the tiles that peaked too low
+    int rung;
+    int darkLevel = -1;
     int width, height;
-    int tile = -1;      // the tile lit (or last lit), -1 before the first
+    bool started;
+    int tile = -1;      // the tile lit (or last lit) at this rung, -1 before the first
     bool lit;
     int frames;         // frames since the last command
     bool done;
 
-    /// <summary>The mapping of <paramref name="tiles"/>; with <paramref name="centresCm"/> (each tile's {x, y} in cm, rig.yml's
-    /// xCm, yCm), the finished map is fitted to them (ArenaCoordinates) and a fit that says they disagree stops the mapping.</summary>
-    public TileMapping(IList<string> tiles, int threshold, int settleFrames, IDictionary<string, double[]> centresCm = null)
+    /// <summary>The mapping of <paramref name="tiles"/>, starting at rig.yml's <paramref name="rigBrightness"/>; with
+    /// <paramref name="centresCm"/> (each tile's {x, y} in cm, rig.yml's xCm, yCm), the finished map is fitted to them
+    /// (ArenaCoordinates) and a fit that says they disagree stops the mapping. A tile must peak <paramref name="peakMargin"/>
+    /// grey levels above the dark level, in spots of at least <paramref name="minSpotPixels"/> pixels.</summary>
+    public TileMapping(IList<string> tiles, int rigBrightness, int settleFrames, IDictionary<string, double[]> centresCm = null, int peakMargin = 40, int minSpotPixels = 3)
     {
         this.centresCm = centresCm;
         if (tiles == null || tiles.Count == 0) throw new ArgumentException("TileMapping: no tiles to map.");
         if (tiles.Count > 255) throw new ArgumentException("TileMapping: at most 255 tiles.");
         foreach (var t in tiles) if (!TileNames.IsName(t)) throw new ArgumentException("TileMapping: '" + t + "' is not a tile's name.");
         if (tiles.Distinct().Count() != tiles.Count) throw new ArgumentException("TileMapping: a tile is named twice.");
-        if (threshold < 0 || threshold > 255) throw new ArgumentException("TileMapping: Threshold " + threshold + " is not 0 to 255.");
+        if (rigBrightness < 1 || rigBrightness > 255) throw new ArgumentException("TileMapping: rig.yml's brightness " + rigBrightness + " is not 1 to 255.");
         if (settleFrames < 1) throw new ArgumentException("TileMapping: SettleFrames " + settleFrames + " must be 1 or more.");
+        if (peakMargin < 1 || peakMargin > 255) throw new ArgumentException("TileMapping: PeakMargin " + peakMargin + " is not 1 to 255.");
+        if (minSpotPixels < 1) throw new ArgumentException("TileMapping: MinSpotPixels " + minSpotPixels + " must be 1 or more.");
         this.tiles = tiles.ToArray();
-        this.threshold = threshold;
+        this.rigBrightness = rigBrightness;
         this.settleFrames = settleFrames;
+        this.peakMargin = peakMargin;
+        this.minSpotPixels = minSpotPixels;
+        rungs = new[] { rigBrightness }.Concat(Ladder.Where(b => b > rigBrightness)).ToArray();
+        offFrames = new byte[this.tiles.Length][];
+        litFrames = new byte[this.tiles.Length][];
+        peaks = new int[this.tiles.Length];
     }
 
     /// <summary>Gets whether the map is finished.</summary>
     public bool Done { get { return done; } }
+
+    /// <summary>Gets the brightness the tiles are lit at now.</summary>
+    public int Brightness { get { return rungs[rung]; } }
 
     /// <summary>The step after one 8-bit grey frame (<paramref name="stride"/> bytes a row); the first frame turns every tile off.</summary>
     public TileMapStep Step(byte[] gray, int width, int height, int stride)
     {
         if (done) throw new InvalidOperationException("TileMapping: the map is finished.");
         if (gray == null || width < 1 || height < 1 || stride < width || gray.Length < stride * (height - 1) + width) throw new ArgumentException("TileMapping: the frame's size does not match its pixels.");
-        if (labels == null)
+        if (!started)
         {
+            started = true;
             this.width = width;
             this.height = height;
-            labels = new LitLabels(width, height);
             frames = 0;
             return new TileMapStep { Light = TileLight.Off };
         }
@@ -387,23 +516,76 @@ public class TileMapping
         frames++;
         if (frames < settleFrames) return new TileMapStep();
         frames = 0;
+        var frame = Packed(gray, stride);
         if (lit)
         {
-            Capture(gray, stride);
             lit = false;
+            Measure(frame);
             return new TileMapStep { Light = TileLight.Off };
+        }
+        // This frame has every tile off: the first gives the dark level, and each is the next tile's background.
+        if (darkLevel < 0)
+        {
+            darkLevel = LitSpots.DarkLevel(frame, width, height, minSpotPixels);
+            if (darkLevel + peakMargin > 255) throw new InvalidOperationException(string.Format("TileMapper: with every tile off the overhead camera sees a spot of {0} pixels or more up to grey level {1}, so no tile can show {2} grey levels above it: take the light or reflection (a status light, the room's lights) out of the camera's view and launch again.", minSpotPixels, darkLevel, peakMargin));
         }
         if (tile + 1 < tiles.Length)
         {
-            // This frame has every tile off: what is bright in it (a reflection, a status light) is no tile's.
-            background = LitRegion.Above(gray, width, height, stride, threshold);
             tile++;
+            offFrames[tile] = frame;
             lit = true;
-            return new TileMapStep { Light = new TileLight(tiles[tile], 255, 255, 255) };
+            return new TileMapStep { Light = new TileLight(tiles[tile], 255, 255, 255).WithBrightness(Brightness) };
         }
+        if (dim.Count > 0) throw new InvalidOperationException(Dim());
         done = true;
+        return new TileMapStep { Map = Map(), Light = TileLight.Off.WithBrightness(rigBrightness) };
+    }
+
+    // The lit tile's peak above the dark level, its background left out; under the margin, the next rung starts the tiles again,
+    // and at the last every tile is still lit so the error names each dim one.
+    void Measure(byte[] frame)
+    {
+        litFrames[tile] = frame;
+        peaks[tile] = LitSpots.Peak(Own(frame, offFrames[tile], darkLevel), width, height, darkLevel, minSpotPixels);
+        if (peaks[tile] >= darkLevel + peakMargin) return;
+        if (rung + 1 < rungs.Length)
+        {
+            rung++;
+            tile = -1;
+        }
+        else dim.Add(tile);
+    }
+
+    string Dim()
+    {
+        var need = string.Format("{0} or more (the dark level {1} plus PeakMargin {2})", darkLevel + peakMargin, darkLevel, peakMargin);
+        var named = string.Join(", ", dim.Select(i => tiles[i] + " peaked at " + peaks[i]));
+        if (dim.Count == tiles.Length)
+            return "TileMapper: the overhead camera sees no LED even at full brightness (255): each tile alone needs a peak grey level of " + need + ", and " + named + ". Check the camera's infrared filter, its lens cap and exposure, and that the LEDs light.";
+        return "TileMapper: at full brightness (255) the other tiles showed, but " + named + ", under " + need + ": check those tiles' LEDs and wiring at the arena preflight.";
+    }
+
+    // The map at the threshold halfway between the dark level and the dimmest peak, each tile's pixels above it, a pixel
+    // already above it in the tile's all-off frame left out.
+    TileMap Map()
+    {
+        var dimmest = peaks.Min();
+        var threshold = Math.Min(254, (int)Math.Round((darkLevel + dimmest) / 2.0, MidpointRounding.AwayFromZero));
+        var labels = new LitLabels(width, height);
+        for (int i = 0; i < tiles.Length; i++)
+        {
+            var overlap = labels.Add(LitRegion.Above(Own(litFrames[i], offFrames[i], threshold), width, height, width, threshold), i + 1);
+            var count = overlap.Taken + overlap.Pixels;
+            if (count == 0) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights no pixel above the mapping's threshold ({1}) that was not already above it with every tile off: check the tile, the camera, stray light on the floor (the arena preflight).", tiles[i], threshold));
+            if (overlap.Pixels > MaxSharedLitFraction * count) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights pixels {1} already took ({2} of its {3}, more than the {4:0%} a shared border may, at the mapping's threshold {5}): check the arena's wiring.", tiles[i], tiles[overlap.MostLabel - 1], overlap.Pixels, count, MaxSharedLitFraction, threshold));
+        }
         var map = new TileMap(tiles, labels);
-        // Before Ready: a patch bright with every tile off across a tile's edge leaves part of it no tile's.
+        map.Levels = new TileMapLevels
+        {
+            RigBrightness = rigBrightness, MappingBrightness = Brightness, DarkLevel = darkLevel, PeakMargin = peakMargin,
+            DimmestPeak = dimmest, Threshold = threshold, Peaks = tiles.Select((t, i) => new { t, i }).ToDictionary(p => p.t, p => peaks[p.i]),
+        };
+        // Before Ready: a hand or the mouse across a tile's edge leaves part of it unlit.
         var small = SmallZones(map);
         if (small != null) throw new InvalidOperationException("TileMapper: " + small + ".");
         if (centresCm != null)
@@ -414,7 +596,23 @@ public class TileMapping
             if (problem != null) throw new InvalidOperationException("TileMapper: " + problem + ".");
             map.Coordinates = fit;
         }
-        return new TileMapStep { Map = map };
+        return map;
+    }
+
+    // The frame's pixels with the padding dropped, width bytes a row.
+    byte[] Packed(byte[] gray, int stride)
+    {
+        var packed = new byte[width * height];
+        for (int y = 0; y < height; y++) Array.Copy(gray, y * stride, packed, y * width, width);
+        return packed;
+    }
+
+    // The lit frame with every pixel above the level in the all-off frame before it set to 0 (a hot pixel, a reflection).
+    static byte[] Own(byte[] lit, byte[] off, int level)
+    {
+        var own = (byte[])lit.Clone();
+        for (int i = 0; i < own.Length; i++) if (off[i] > level) own[i] = 0;
+        return own;
     }
 
     /// <summary>
@@ -438,55 +636,49 @@ public class TileMapping
         var small = map.Tiles.Select(map.Region).Where(r => r.ZonePixelCount < MinZoneMedianFraction * median).ToList();
         if (small.Count == 0) return null;
         return string.Format(System.Globalization.CultureInfo.InvariantCulture,
-            "{0} {1} under {2:0%} of the median tile's zone ({3:0.#} pixels): something covered the tile's edge while it was lit (the mouse or a hand), a patch bright with every tile off (a reflection, a status light) across its edge takes part of it from the tile, or the tile is dim. Take the mouse or hand off and launch again, remove the light or reflection, check the tile at the arena preflight, or lower rig.yml's ledArena tileMapping.threshold",
+            "{0} {1} under {2:0%} of the median tile's zone ({3:0.#} pixels): something covered the tile's edge while it was lit (the mouse or a hand), a patch bright with every tile off (a reflection, a status light) across its edge takes part of it from the tile, or the tile is dim. Take the mouse or hand off and launch again, remove the light or reflection, or check the tile at the arena preflight",
             string.Join(", ", small.Select(r => r.Tile + " (" + r.ZonePixelCount + " zone pixels)")), small.Count == 1 ? "is" : "are", MinZoneMedianFraction, median);
-    }
-
-    // The lit tile's pixels above the threshold (LitRegion.Above) take its label (LitLabels.Add), a pixel an earlier tile took
-    // staying the earlier's; none lit, or more shared than MaxSharedLitFraction, stops the mapping.
-    void Capture(byte[] gray, int stride)
-    {
-        // A pixel already bright in the all-off frame before this tile is left out, before the hull and the overlap count.
-        var own = (byte[])gray.Clone();
-        for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) if (background.IsLit(x, y)) own[y * stride + x] = 0;
-        var overlap = labels.Add(LitRegion.Above(own, width, height, stride, threshold), tile + 1);
-        var lit = overlap.Taken + overlap.Pixels;
-        if (lit == 0) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights no pixel above rig.yml's ledArena tileMapping.threshold ({1}) that was not already bright with every tile off: check the tile, the camera, stray light on the floor (the arena preflight), or lower the threshold.", tiles[tile], threshold));
-        if (overlap.Pixels > MaxSharedLitFraction * lit) throw new InvalidOperationException(string.Format("TileMapper: lit, {0} lights pixels {1} already took ({2} of its {3}, more than the {4:0%} a shared border may): raise rig.yml's ledArena tileMapping.threshold ({5}) or check the arena's wiring.", tiles[tile], tiles[overlap.MostLabel - 1], overlap.Pixels, lit, MaxSharedLitFraction, threshold));
     }
 }
 
 [Combinator]
-[Description("Maps where each floor tile is in the overhead camera's image (TileMapping): every tile off, then each tile lit white in turn, its pixels above Threshold taken after SettleFrames frames, then off. Each output is a step: Light (send it to the LED arena; null for none) and, last, Map (to StartZone, and Map.Json() as Settings_TileMap); the sequence ends after the map. Tiles is rig.yml's ledArena tiles, Threshold and SettleFrames its tileMapping; unset, it refuses to run.")]
+[Description("Maps where each floor tile is in the overhead camera's image (TileMapping): every tile off, its dark level D (the lowest grey level with no spot of MinSpotPixels pixels), then each tile lit white alone at rig.yml's Brightness, raised for the mapping only along 1, 2, 4 ... 128, 255 until every tile peaks PeakMargin above D; the tiles' pixels above the threshold halfway between D and the dimmest tile's peak are taken, each command held SettleFrames frames. Each output is a step: Light (send it to the LED arena; null for none; the last every tile off at rig.yml's Brightness) and, last, Map (to StartZone, and Map.Json() as Settings_TileMap, with the brightness and threshold used); the sequence ends after the map. No tile seen at 255 stops it. Tiles is rig.yml's ledArena tiles, Brightness its brightness and SettleFrames its tileMapping; unset, it refuses to run.")]
 [WorkflowElementCategory(ElementCategory.Transform)]
 public class TileMapper
 {
     public TileMapper()
     {
-        Threshold = -1;
+        PeakMargin = 40;
+        MinSpotPixels = 3;
     }
 
     [Description("The tiles to map, separated by commas, in order (rig.yml's ledArena tiles, mapped from the arena's entry); blank, unset, is refused.")]
     public string Tiles { get; set; }
 
-    [Description("A lit tile's pixel is above this grey level, 0 to 255 (rig.yml ledArena tileMapping.threshold); -1, unset, is refused.")]
-    public int Threshold { get; set; }
+    [Description("rig.yml's ledArena brightness, 1 to 255: the mapping starts at it, raises it only while mapping, and sets it back before Ready; 0, unset, is refused.")]
+    public int Brightness { get; set; }
 
     [Description("Frames to wait after each command before the frame is read, 1 or more (rig.yml ledArena tileMapping.settleFrames); 0, unset, is refused.")]
     public int SettleFrames { get; set; }
+
+    [Description("How many grey levels above the all-off frame's dark level every tile's brightest pixel must be before the tiles are mapped at that brightness (the LED map calibration's 40).")]
+    public int PeakMargin { get; set; }
+
+    [Description("The smallest run of lit pixels counted as a spot, for the dark level and each tile's peak; smaller ones (hot pixels) are noise.")]
+    public int MinSpotPixels { get; set; }
 
     [Description("Each tile's centre on the floor as name:xCm:yCm, separated by commas (rig.yml's ledArena tiles' xCm and yCm, ArenaLayout's CentreList); the finished map is fitted to them, and a tile the fit puts more than half the smallest tile pitch from its centre stops the mapping. Blank, unset, is refused.")]
     public string TileCentres { get; set; }
 
     internal TileMapping Create()
     {
-        if (Threshold < 0) throw new InvalidOperationException("TileMapper: Threshold is unset: map it from rig.yml's ledArena tileMapping.threshold.");
+        if (Brightness <= 0) throw new InvalidOperationException("TileMapper: Brightness is unset: map it from rig.yml's ledArena brightness.");
         if (SettleFrames <= 0) throw new InvalidOperationException("TileMapper: SettleFrames is unset: map it from rig.yml's ledArena tileMapping.settleFrames.");
         var names = TileNames.Split(Tiles);
         if (names.Length == 0) throw new InvalidOperationException("TileMapper: Tiles is unset: map it from rig.yml's ledArena tiles.");
         var centres = ArenaLayout.ParseCentres(TileCentres);
         if (centres.Count == 0) throw new InvalidOperationException("TileMapper: TileCentres is unset: map it from ArenaLayout's CentreList (rig.yml's ledArena tiles' xCm and yCm).");
-        return new TileMapping(names, Threshold, SettleFrames, centres);
+        return new TileMapping(names, Brightness, SettleFrames, centres, PeakMargin, MinSpotPixels);
     }
 
     public IObservable<TileMapStep> Process(IObservable<Timestamped<VideoDataFrame>> source)

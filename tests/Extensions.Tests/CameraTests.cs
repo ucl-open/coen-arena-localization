@@ -162,8 +162,9 @@ public class TileMapperTests
     {
         var commands = new List<string>();
         var steps = Run(new TileMapping(new[] { "tile01", "tile02", "tile03" }, 100, 2), Places, commands);
-        CollectionAssert.AreEqual(new[] { "off", "tile01 (255, 255, 255)", "off", "tile02 (255, 255, 255)", "off", "tile03 (255, 255, 255)", "off" }, commands);
-        Assert.AreEqual(1 + 7 * 2, steps.Count, "the first frame, then each command after SettleFrames frames, then the map");
+        CollectionAssert.AreEqual(new[] { "off", "tile01 (255, 255, 255) at brightness 100", "off", "tile02 (255, 255, 255) at brightness 100", "off",
+            "tile03 (255, 255, 255) at brightness 100", "off", "off at brightness 100" }, commands);
+        Assert.AreEqual(1 + 7 * 2, steps.Count, "the first frame, then each command after SettleFrames frames, then the map with every tile off");
         var map = steps.Last().Map;
         Assert.IsNotNull(map);
         Assert.IsTrue(steps.Take(steps.Count - 1).All(s => s.Map == null));
@@ -199,7 +200,7 @@ public class TileMapperTests
         var dark = new Dictionary<string, int[]>(Places);
         dark.Remove("tile03");
         var e = Assert.ThrowsException<InvalidOperationException>(() => Run(new TileMapping(new[] { "tile01", "tile02", "tile03" }, 100, 2), dark, new List<string>()));
-        StringAssert.Contains(e.Message, "tile03 lights no pixel");
+        StringAssert.Contains(e.Message, "at full brightness (255) the other tiles showed, but tile03 peaked at 0, under 50 or more (the dark level 10 plus PeakMargin 40)");
         var overlapping = new Dictionary<string, int[]>(Places);
         overlapping["tile02"] = new[] { 6, 1, 8, 8 };
         e = Assert.ThrowsException<InvalidOperationException>(() => Run(new TileMapping(new[] { "tile01", "tile02", "tile03" }, 100, 2), overlapping, new List<string>()));
@@ -334,16 +335,24 @@ public class TileMapperTests
     [TestMethod]
     public void ASteadyBrightSpotIsNoTilesPixel()
     {
-        // A reflection bright in every frame, inside tile02: bright in the all-off frame before each tile, so neither takes it.
-        var map = MapWith(62, 30, new Dictionary<string, Action<byte[], int>>
+        // A reflection at 180 in every frame, in the gap between the tiles: the dark level rises to it, so the threshold is above
+        // it (215, halfway to the tiles' 250) and neither tile takes it.
+        var map = MapWith(64, 30, new Dictionary<string, Action<byte[], int>>
         {
             { "tile01", (f, s) => Frame.Fill(f, s, 0, 0, 30, 30, 250) },
-            { "tile02", (f, s) => Frame.Fill(f, s, 32, 0, 30, 30, 250) },
-        }, null, (f, s) => Frame.Fill(f, s, 45, 14, 3, 3, 250));
+            { "tile02", (f, s) => Frame.Fill(f, s, 34, 0, 30, 30, 250) },
+        }, null, (f, s) => Frame.Fill(f, s, 30, 14, 4, 3, 180));
+        Assert.AreEqual(180, map.Levels.DarkLevel);
+        Assert.AreEqual(215, map.Levels.Threshold);
         Assert.AreEqual(900, map.Region("tile01").ZonePixelCount, "tile01's zone does not stretch to the spot");
-        Assert.AreEqual(891, map.Region("tile02").PixelCount, "the spot is not lit by tile02");
-        Assert.AreEqual("tile02", map.TileAt(46, 15), "the spot is inside tile02's zone");
-        Assert.AreEqual("", map.TileAt(31, 15));
+        Assert.AreEqual(900, map.Region("tile02").PixelCount);
+        Assert.AreEqual("", map.TileAt(31, 15), "the spot is no tile's");
+        // One too bright for any tile to show above it stops the mapping before a tile is lit.
+        var e = Assert.ThrowsException<InvalidOperationException>(() => MapWith(64, 30, new Dictionary<string, Action<byte[], int>>
+        {
+            { "tile01", (f, s) => Frame.Fill(f, s, 0, 0, 30, 30, 250) },
+        }, null, (f, s) => Frame.Fill(f, s, 30, 14, 4, 3, 230)));
+        StringAssert.Contains(e.Message, "with every tile off the overhead camera sees a spot of 3 pixels or more up to grey level 230");
     }
 
     [TestMethod]
@@ -359,25 +368,136 @@ public class TileMapperTests
         Assert.AreEqual("tile02", map.TileAt(30, 10));
         Assert.AreEqual(870, map.Region("tile02").ZonePixelCount);
         var e = Assert.ThrowsException<InvalidOperationException>(() => MapWith(60, 30, tiles(24)));
-        StringAssert.Contains(e.Message, "tile02 lights pixels tile01 already took (180 of its 900, more than the 5% a shared border may)");
+        StringAssert.Contains(e.Message, "tile02 lights pixels tile01 already took (180 of its 900, more than the 5% a shared border may, at the mapping's threshold 130)");
     }
 
     [TestMethod]
-    public void APatchAcrossATilesEdgeShrinksItsZoneAndStopsTheMapping()
+    public void AHandAcrossATilesEdgeShrinksItsZoneAndStopsTheMapping()
     {
-        // Three tiles 30 pixels square; a patch bright with every tile off covers tile02's right half and the gap past it.
+        // Three tiles 30 pixels square; a hand covers tile02's right half while it is lit.
         Func<Action<byte[], int>, Dictionary<string, Action<byte[], int>>> tiles = third => new Dictionary<string, Action<byte[], int>>
         {
             { "tile01", (f, s) => Frame.Fill(f, s, 0, 0, 30, 30, 250) },
-            { "tile02", (f, s) => Frame.Fill(f, s, 32, 0, 30, 30, 250) },
+            { "tile02", (f, s) => Frame.Fill(f, s, 32, 0, 15, 30, 250) },
             { "tile03", third },
         };
         Action<byte[], int> square = (f, s) => Frame.Fill(f, s, 64, 0, 30, 30, 250);
-        var e = Assert.ThrowsException<InvalidOperationException>(() => MapWith(96, 30, tiles(square), null, (f, s) => Frame.Fill(f, s, 47, 0, 17, 30, 250)));
+        var e = Assert.ThrowsException<InvalidOperationException>(() => MapWith(96, 30, tiles(square)));
         StringAssert.Contains(e.Message, "TileMapper: tile02 (450 zone pixels) is under 70% of the median tile's zone (900 pixels): something covered the tile's edge while it was lit (the mouse or a hand)");
-        // Slightly unequal tiles (900, 870 with a one-pixel patch on its edge, and 784 zone pixels) map.
-        var map = MapWith(96, 30, tiles((f, s) => Frame.Fill(f, s, 65, 1, 28, 28, 250)), null, (f, s) => Frame.Fill(f, s, 32, 0, 1, 30, 250));
+        // Slightly unequal tiles (900, 870 with a column covered, and 784 zone pixels) map.
+        var map = MapWith(96, 30, new Dictionary<string, Action<byte[], int>>
+        {
+            { "tile01", (f, s) => Frame.Fill(f, s, 0, 0, 30, 30, 250) },
+            { "tile02", (f, s) => Frame.Fill(f, s, 33, 0, 29, 30, 250) },
+            { "tile03", (f, s) => Frame.Fill(f, s, 65, 1, 28, 28, 250) },
+        });
         Assert.AreEqual(784, map.Region("tile03").ZonePixelCount);
+    }
+
+
+    // A mapping run on frames of 30 x 10, floor 10, each lit tile painted by paint(frame, stride, the light shown); every light sent
+    // goes into lights. Returns the map, or throws as the mapping does.
+    static TileMap MapLit(TileMapping mapping, Action<byte[], int, TileLight> paint, List<TileLight> lights)
+    {
+        var shown = TileLight.Off;
+        for (int frames = 0; frames < 2000; frames++)
+        {
+            int stride;
+            var frame = Frame.Make(30, 10, 10, out stride);
+            if (!shown.IsOff) paint(frame, stride, shown);
+            var step = mapping.Step(frame, 30, 10, stride);
+            if (step.Light != null)
+            {
+                shown = step.Light;
+                lights.Add(step.Light);
+            }
+            if (step.Map != null) return step.Map;
+        }
+        Assert.Fail("the mapping never finished");
+        return null;
+    }
+
+    [TestMethod]
+    public void TheDarkLevelIgnoresHotPixelsAndAHotPixelIsNoTilesPixel()
+    {
+        int stride;
+        var frame = Frame.Make(30, 10, 10, out stride);
+        Frame.Fill(frame, stride, 3, 3, 1, 1, 255);    // a hot pixel
+        Frame.Fill(frame, stride, 20, 5, 2, 1, 200);   // two more side by side
+        var packed = Enumerable.Range(0, 10).SelectMany(y => frame.Skip(y * stride).Take(30)).ToArray();
+        Assert.AreEqual(10, LitSpots.DarkLevel(packed, 30, 10, 3), "spots under 3 pixels do not count");
+        Assert.AreEqual(200, LitSpots.DarkLevel(packed, 30, 10, 2));
+        Assert.AreEqual(10, LitSpots.DarkLevel(Enumerable.Repeat((byte)10, 300).ToArray(), 30, 10, 3), "a flat floor of 10: nothing above 10");
+        Assert.AreEqual(255, LitSpots.DarkLevel(Enumerable.Repeat((byte)255, 300).ToArray(), 30, 10, 3));
+        // A hot pixel in the gap between two tiles, bright in every frame: not a lit pixel of the tile lit, so its zone keeps its shape.
+        var map = MapWith(64, 30, new Dictionary<string, Action<byte[], int>>
+        {
+            { "tile01", (f, s) => Frame.Fill(f, s, 0, 0, 30, 30, 250) },
+            { "tile02", (f, s) => Frame.Fill(f, s, 34, 0, 30, 30, 250) },
+        }, null, (f, s) => Frame.Fill(f, s, 31, 15, 1, 1, 255));
+        Assert.AreEqual(10, map.Levels.DarkLevel);
+        Assert.AreEqual(130, map.Levels.Threshold, "halfway between 10 and 250");
+        Assert.AreEqual(900, map.Region("tile01").ZonePixelCount);
+        Assert.AreEqual("", map.TileAt(31, 15));
+    }
+
+    [TestMethod]
+    public void DimTilesRaiseTheBrightnessForTheMappingOnlyThenRigYmlsIsSetBack()
+    {
+        // Each tile's grey level grows with the brightness, as the camera sees an LED: 10 + gain x brightness. At rig.yml's 10,
+        // tile01 peaks at 40, under 10 + 40; at 16, tile02 at 42; at 32 every tile shows (106, 74, 90).
+        var gain = new Dictionary<string, double> { { "tile01", 3 }, { "tile02", 2 }, { "tile03", 2.5 } };
+        var lights = new List<TileLight>();
+        var map = MapLit(new TileMapping(new[] { "tile01", "tile02", "tile03" }, 10, 2), (f, s, light) =>
+        {
+            var at = Places[light.Tile];
+            Frame.Fill(f, s, at[0], at[1], at[2], at[3], (byte)Math.Min(255, 10 + gain[light.Tile] * light.Brightness));
+        }, lights);
+        var lit = lights.Where(l => !l.IsOff).Select(l => l.ToString()).ToList();
+        CollectionAssert.AreEqual(new[] { "tile01 (255, 255, 255) at brightness 10", "tile01 (255, 255, 255) at brightness 16", "tile02 (255, 255, 255) at brightness 16",
+            "tile01 (255, 255, 255) at brightness 32", "tile02 (255, 255, 255) at brightness 32", "tile03 (255, 255, 255) at brightness 32" }, lit);
+        Assert.AreEqual("off at brightness 10", lights.Last().ToString(), "rig.yml's brightness set back, the last command before Ready");
+        Assert.AreEqual(32, map.Levels.MappingBrightness);
+        Assert.AreEqual(10, map.Levels.RigBrightness);
+        Assert.AreEqual(10, map.Levels.DarkLevel);
+        Assert.AreEqual(74, map.Levels.DimmestPeak);
+        Assert.AreEqual(42, map.Levels.Threshold, "halfway between 10 and 74");
+        Assert.AreEqual(49, map.Region("tile03").PixelCount);
+        var json = Newtonsoft.Json.Linq.JObject.Parse(map.Json());
+        Assert.AreEqual(32, (int)json["mappingBrightness"]);
+        Assert.AreEqual(10, (int)json["rigBrightness"]);
+        Assert.AreEqual(42, (int)json["mappingThreshold"]);
+        Assert.AreEqual(74, (int)json["tiles"][1]["peakGrey"]);
+        // The arena's frames: the mapping's at its brightness, the last at rig.yml's, a trial's at the brightness in force.
+        var arena = new CoenRigs.Rigs.LedArena
+        {
+            LedCount = 3,
+            Tiles = gain.Keys.Select((t, i) => new { t, i }).ToDictionary(p => p.t, p => new CoenRigs.Rigs.LedTile { FirstLed = p.i, LedCount = 1 }),
+        };
+        Assert.AreEqual(32, ArenaFrame.Frame(lights[lights.Count - 3], arena).Brightness);
+        Assert.AreEqual(10, ArenaFrame.Frame(lights.Last(), arena).Brightness);
+        Assert.AreEqual(0, ArenaFrame.Frame(new TileLight("tile02", 255, 255, 255), arena).Brightness, "a trial's light keeps rig.yml's");
+        // Bright enough at rig.yml's brightness: never changed.
+        lights.Clear();
+        map = MapLit(new TileMapping(new[] { "tile01", "tile02", "tile03" }, 64, 1), (f, s, light) =>
+        {
+            var at = Places[light.Tile];
+            Frame.Fill(f, s, at[0], at[1], at[2], at[3], (byte)Math.Min(255, 10 + gain[light.Tile] * light.Brightness));
+        }, lights);
+        Assert.IsTrue(lights.All(l => l.Brightness == 0 || l.Brightness == 64));
+        Assert.AreEqual(64, map.Levels.MappingBrightness);
+    }
+
+    [TestMethod]
+    public void NoTileSeenAtFullBrightnessStopsTheMapping()
+    {
+        var lights = new List<TileLight>();
+        var e = Assert.ThrowsException<InvalidOperationException>(() => MapLit(new TileMapping(new[] { "tile01", "tile02" }, 10, 1), (f, s, light) => { }, lights));
+        StringAssert.Contains(e.Message, "TileMapper: the overhead camera sees no LED even at full brightness (255)");
+        StringAssert.Contains(e.Message, "tile01 peaked at 0, tile02 peaked at 0. Check the camera's infrared filter, its lens cap and exposure, and that the LEDs light.");
+        CollectionAssert.AreEqual(new[] { 10, 16, 32, 64, 128, 255, 255 }, lights.Where(l => !l.IsOff).Select(l => l.Brightness).ToArray(),
+            "rig.yml's, then each rung above it, every tile at the last");
+        Assert.ThrowsException<ArgumentException>(() => new TileMapping(new[] { "tile01" }, 0, 1), "rig.yml's brightness is 1 to 255");
     }
 
     [TestMethod]
@@ -385,23 +505,24 @@ public class TileMapperTests
     {
         var none = Observable.Empty<Timestamped<VideoDataFrame>>();
         var e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", SettleFrames = 2 }.Process(none).ToList().Wait());
-        StringAssert.Contains(e.Message, "Threshold is unset");
-        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", Threshold = 100 }.Process(none).ToList().Wait());
+        StringAssert.Contains(e.Message, "Brightness is unset: map it from rig.yml's ledArena brightness");
+        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", Brightness = 100 }.Process(none).ToList().Wait());
         StringAssert.Contains(e.Message, "SettleFrames is unset");
-        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = " , ", Threshold = 100, SettleFrames = 2 }.Process(none).ToList().Wait());
+        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = " , ", Brightness = 100, SettleFrames = 2 }.Process(none).ToList().Wait());
         StringAssert.Contains(e.Message, "Tiles is unset: map it from rig.yml's ledArena tiles");
-        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", Threshold = 100, SettleFrames = 2 }.Process(none).ToList().Wait());
+        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", Brightness = 100, SettleFrames = 2 }.Process(none).ToList().Wait());
         StringAssert.Contains(e.Message, "TileCentres is unset");
-        Assert.AreEqual(0, new TileMapper { Tiles = "tile01", Threshold = 100, SettleFrames = 2, TileCentres = "tile01:0:0" }.Process(none).ToList().Wait().Count);
-        // Whatever rig.yml names its tiles, in its order: 30 of them here, none of the old tile01 to tile25 pattern.
+        Assert.AreEqual(0, new TileMapper { Tiles = "tile01", Brightness = 100, SettleFrames = 2, TileCentres = "tile01:0:0" }.Process(none).ToList().Wait().Count);
+        // Whatever rig.yml names its tiles, in its order: 30 of them here, none of the old tile01 to tile25 pattern, each 2 pixels
+        // square (a spot under MinSpotPixels, 3, is noise).
         var names = Enumerable.Range(0, 30).Select(i => "floor-" + (char)('a' + i % 26) + i).ToArray();
         var commands = new List<string>();
-        var pixels = names.Select((t, i) => new { t, i }).ToDictionary(x => x.t, x => new[] { x.i % 15 * 2, x.i / 15 * 2, 1, 1 });
+        var pixels = names.Select((t, i) => new { t, i }).ToDictionary(x => x.t, x => new[] { x.i % 15 * 2, x.i / 15 * 2, 2, 2 });
         var centres = new ArenaLayout(string.Join(",", names), "left", pixels.ToDictionary(p => p.Key, p => new double[] { p.Value[0], p.Value[1] })).CentreList;
-        var map = Run(new TileMapper { Tiles = string.Join(", ", names), Threshold = 100, SettleFrames = 1, TileCentres = centres }.Create(), pixels, commands).Last().Map;
+        var map = Run(new TileMapper { Tiles = string.Join(", ", names), Brightness = 100, SettleFrames = 1, TileCentres = centres }.Create(), pixels, commands).Last().Map;
         Assert.AreEqual(0, map.Coordinates.RmsErrorCm, 1e-9, "fitted to the centres TileCentres gives");
         CollectionAssert.AreEqual(names, map.Tiles.ToArray());
-        Assert.IsTrue(commands.Contains(names[29] + " (255, 255, 255)") && commands.Contains(names[0] + " (255, 255, 255)"));
+        Assert.IsTrue(commands.Contains(names[29] + " (255, 255, 255) at brightness 100") && commands.Contains(names[0] + " (255, 255, 255) at brightness 100"));
         Assert.ThrowsException<ArgumentException>(() => new TileMapping(new[] { "tile01", "tile01" }, 100, 1));
         Assert.ThrowsException<ArgumentException>(() => new TileMapping(new[] { "tile01", "" }, 100, 1));
     }
