@@ -54,4 +54,4 @@ required-version = '>=0.8.4'
 
 [tool.uv.sources]
 # lib-coen-rigs' release wheel, the same release in every lab workflow. app-rig-setup's update-workflows moves this pin.
-coen-rigs = { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v2.3.0/coen_rigs-2.3.0-py3-none-any.whl" }
+coen-rigs = { url = "https://github.com/Coen-Lab/lib-coen-rigs/releases/download/v2.4.0/coen_rigs-2.4.0-py3-none-any.whl" }
