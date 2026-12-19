@@ -256,6 +256,89 @@ public class TileMapperTests
         StringAssert.Contains(e.Message, "TileMapper: the tile map does not match rig.yml's ledArena.main tile centres");
         StringAssert.Matches(e.Message, new System.Text.RegularExpressions.Regex(@"tile0[56] is \d\.\d cm, tile0[56] is \d\.\d cm from where the camera's fit puts them, more than 2\.5 cm"));
         StringAssert.Contains(e.Message, "Run the arena preflight, whose tile check names swapped tiles");
+        StringAssert.Contains(e.Message, "tile05 and tile06 look swapped");
+    }
+
+    // rig.yml's tiles numbered as the camera sees the floor (tile01 top left, xCm to the right, yCm down the image), on a 5 x 5
+    // arena of 10 cm tiles, 10 pixels apart; each layout lights tile (column c, row r) of rig.yml where the camera sees it.
+    static readonly Dictionary<string, Func<int, int, int[]>> Seen = new Dictionary<string, Func<int, int, int[]>>
+    {
+        { "upright", (c, r) => new[] { c, r } },
+        { "transposed", (c, r) => new[] { r, c } },                // rows for columns: PINK-ACUTE's arena on 18 Dec 2026
+        { "reversed", (c, r) => new[] { 4 - c, 4 - r } },          // the strip wired end to end reversed, or a camera turned round
+        { "rotated90", (c, r) => new[] { r, 4 - c } },             // a camera turned a quarter without rig.yml renumbered
+        { "mirroredLeftRight", (c, r) => new[] { 4 - c, r } },
+        { "mirroredUpDown", (c, r) => new[] { c, 4 - r } },
+        { "swapped", (c, r) => r == 2 && c == 1 ? new[] { 2, 2 } : r == 2 && c == 2 ? new[] { 1, 2 } : new[] { c, r } },   // tile12 and tile13
+        { "topRowShifted", (c, r) => new[] { c, r } },              // rig.yml's top row one tile right (its xCm 10 too many)
+    };
+
+    [DataTestMethod]
+    [DataRow("upright", null, null)]
+    [DataRow("transposed", "the tile map is transposed (its rows are the camera's columns)", "tile02 lies below tile01 in the image, not right of it;")]
+    [DataRow("reversed", "the tile map is reversed (a half turn, tile01 at the bottom right)", "tile02 lies left of tile01 in the image, not right of it;")]
+    [DataRow("rotated90", "the tile map is rotated 90 degrees", "tile02 lies above tile01 in the image, not right of it;")]
+    [DataRow("mirroredLeftRight", "the tile map is mirrored left-right (tile01 at the top right)", "tile02 lies left of tile01 in the image, not right of it;")]
+    [DataRow("mirroredUpDown", "the tile map is mirrored up-down (tile01 at the bottom left)", "tile06 lies above tile01 in the image, not below it;")]
+    [DataRow("swapped", "tile12 is 10.0 cm, tile13 is 10.0 cm from where the camera's fit puts them", "tile12 and tile13 look swapped")]
+    [DataRow("topRowShifted", "the tile map does not match rig.yml's ledArena.main tile centres", "tile01 is 10.0 cm, tile02 is 10.0 cm, tile03 is 10.0 cm, tile04 is 10.0 cm and 1 more from where")]
+    public void ALayoutTurnedMirroredOrOutOfPlaceAgainstTheCameraStopsTheMappingSayingHow(string layout, string what, string where)
+    {
+        var paint = new Dictionary<string, Action<byte[], int>>();
+        var centres = new Dictionary<string, double[]>();
+        for (int i = 0; i < 25; i++)
+        {
+            var seen = Seen[layout](i % 5, i / 5);
+            int left = 2 + 10 * seen[0], top = 2 + 10 * seen[1];
+            var name = string.Format("tile{0:00}", i + 1);
+            paint.Add(name, (f, s) => Frame.Fill(f, s, left, top, 6, 6, 250));
+            centres.Add(name, new[] { 5 + 10.0 * (i % 5) + (layout == "topRowShifted" && i < 5 ? 10 : 0), 5 + 10.0 * (i / 5) });
+        }
+        if (what == null)
+        {
+            var map = MapWith(54, 54, paint, centres);
+            var json = Newtonsoft.Json.Linq.JObject.Parse(map.Json());
+            Assert.AreEqual(0, (double)json["cameraRotationDeg"], 1e-9);
+            Assert.AreEqual(10, (double)json["cameraRotationMaxAllowedDeg"], 1e-9);
+            Assert.IsFalse((bool)json["mirrored"]);
+            Assert.AreEqual(0, (double)json["tiles"][0]["placeErrorCm"], 1e-9);
+            return;
+        }
+        var e = Assert.ThrowsException<InvalidOperationException>(() => MapWith(54, 54, paint, centres));
+        StringAssert.StartsWith(e.Message, "TileMapper: ");
+        StringAssert.Contains(e.Message, what);
+        StringAssert.Contains(e.Message, where);
+        if (layout == "swapped" || layout == "topRowShifted")
+        {
+            // Out of place, but the rest of the arena is the right way round: no word of a turn.
+            StringAssert.Contains(e.Message, "Run the arena preflight");
+            Assert.IsFalse(e.Message.Contains("Renumber"), e.Message);
+        }
+        else
+        {
+            StringAssert.Contains(e.Message, "Renumber rig.yml's ledArena.main tiles (xCm, yCm) as the overhead camera sees the floor");
+            StringAssert.Contains(e.Message, "LED map calibration (coen-qc-calibrate-led-map)");
+            Assert.IsFalse(e.Message.Contains("does not match"), "every tile fits the turned layout: " + e.Message);
+        }
+    }
+
+    [TestMethod]
+    public void AWrongTileAtASmallArenasCornerCannotHideInTheFit()
+    {
+        // 3 x 2 tiles: a corner's leverage is 0.58, so a plain fit leaves it only 0.42 of its 10 cm (4.2 cm, under the 5 cm
+        // allowed); from where the other five put it, it is the whole 10 cm.
+        var paint = new Dictionary<string, Action<byte[], int>>();
+        var centres = new Dictionary<string, double[]>();
+        for (int i = 0; i < 6; i++)
+        {
+            int left = 2 + 10 * (i % 3), top = 2 + 10 * (i / 3);
+            var name = string.Format("tile{0:00}", i + 1);
+            paint.Add(name, (f, s) => Frame.Fill(f, s, left, top, 6, 6, 250));
+            centres.Add(name, new[] { 5 + 10.0 * (i % 3), 5 + 10.0 * (i / 3) });
+        }
+        centres["tile06"] = new[] { 35.0, 15.0 };   // rig.yml's xCm one tile too far
+        var e = Assert.ThrowsException<InvalidOperationException>(() => MapWith(34, 24, paint, centres));
+        StringAssert.Contains(e.Message, "tile06 is 10.0 cm from where the camera's fit puts it, more than 5 cm");
     }
 
     // Whether the pixel is on or inside the convex polygon (vertices in turn, either way round).
@@ -881,6 +964,90 @@ public class LivePositionTests
         }
         var flat = new TileMap(new[] { "a", "b", "c" }, line);
         StringAssert.Contains(Assert.ThrowsException<InvalidOperationException>(() => ArenaCoordinates.Fit(flat, Centres(flat))).Message, "in one line");
+    }
+
+    [DataTestMethod]
+    [DataRow(0.0, false, null)]
+    [DataRow(9.0, false, null)]
+    [DataRow(-9.0, false, null)]
+    [DataRow(15.0, false, "the tile map is rotated 15 degrees")]
+    [DataRow(-90.0, false, "the tile map is rotated -90 degrees")]
+    [DataRow(180.0, false, "the tile map is reversed")]
+    [DataRow(0.0, true, "the tile map is mirrored left-right")]
+    [DataRow(30.0, true, "the tile map is mirrored and rotated -150 degrees")]
+    public void OnlyALayoutWithinTheAllowedTurnOfTheCameraAndUnmirroredPasses(double deg, bool flipped, string problem)
+    {
+        var map = Mapped();
+        var fit = ArenaCoordinates.Fit(map, Seen(map, deg, flipped));
+        if (problem == null) Assert.IsNull(fit.Problem());
+        else StringAssert.StartsWith(fit.Problem(), problem);
+    }
+
+    [DataTestMethod]
+    [DataRow(null, 0.0)]
+    [DataRow(null, 7.0)]
+    [DataRow("tile06", 0.0)]
+    [DataRow("tile06", 7.0)]
+    public void ARowShiftedOneTileIsNamedNotTheRowsAcrossTheFloorEvenWithATileDark(string dark, double deg)
+    {
+        // A 5 x 5 arena of 10 cm tiles, 4 pixels to the cm, the camera turned deg: row 1 (tile01 to tile05) lit one tile to the
+        // right of where rig.yml puts it, tile06 (at the start of row 2) dark when named. One map stretched across the floor
+        // places the shifted row and its neighbours within the whole limit, more tiles than the true map does with a tile
+        // dark; the consensus counts within ConsensusShare of the limit so the true map wins (coen-qc-preflight-rig's led_arena
+        // places, 18 Dec 2026: named row 2, tile07 to tile10, instead of row 1).
+        double c = Math.Cos(deg * Math.PI / 180), s = Math.Sin(deg * Math.PI / 180);
+        var names = Enumerable.Range(1, 25).Select(n => string.Format("tile{0:00}", n)).Where(n => n != dark).ToArray();
+        var labels = new LitLabels(300, 300);
+        var centres = new Dictionary<string, double[]>();
+        for (int k = 0; k < names.Length; k++)
+        {
+            int i = int.Parse(names[k].Substring(4)) - 1;
+            double xCm = 5 + 10.0 * (i % 5), yCm = 5 + 10.0 * (i / 5), seenXCm = xCm + (i < 5 ? 10 : 0);
+            double dx = 4 * (seenXCm - 25), dy = 4 * (yCm - 25);
+            int x = (int)Math.Round(150 + c * dx + s * dy), y = (int)Math.Round(150 - s * dx + c * dy), stride;
+            var frame = Frame.Make(300, 300, 10, out stride);
+            Frame.Fill(frame, stride, x - 4, y - 4, 9, 9, 250);
+            labels.Add(LitRegion.Above(frame, 300, 300, stride, 100), k + 1);
+            centres.Add(names[k], new[] { xCm, yCm });
+        }
+        var fit = ArenaCoordinates.Fit(new TileMap(names, labels), centres);
+        for (int i = 1; i <= 5; i++) Assert.AreEqual(10.0, fit.PlaceErrorsCm["tile0" + i], 0.5, "tile0" + i);
+        foreach (var tile in names.Skip(5).Where(n => n != "tile06")) Assert.AreEqual(0.0, fit.PlaceErrorsCm[tile], 0.5, tile);
+        var problem = fit.Problem();
+        StringAssert.Contains(problem, "and 1 more from where the camera's fit puts them");
+        foreach (var right in new[] { "tile07", "tile08", "tile09", "tile10" }) Assert.IsFalse(problem.Contains(right), right + " named: " + problem);
+    }
+
+    [TestMethod]
+    public void PinkAcutesTransposedArenaIsRefusedAsTransposed()
+    {
+        // PINK-ACUTE's LED map calibration of 18 Dec 2026 (LedArena-Main-Map.json): each rig.yml tile, its xCm and yCm and its
+        // centroid in the camera's 1440 x 1080 image, which the calibration read as mirrored, rotation -87.6.
+        var tiles = new object[][]
+        {
+            new object[] { "tile01", 5, 5, 393, 214 }, new object[] { "tile02", 15, 5, 385, 359 }, new object[] { "tile03", 25, 5, 389, 509 }, new object[] { "tile04", 35, 5, 399, 665 }, new object[] { "tile05", 45, 5, 413, 807 },
+            new object[] { "tile10", 45, 15, 556, 808 }, new object[] { "tile09", 35, 15, 544, 661 }, new object[] { "tile08", 25, 15, 534, 498 }, new object[] { "tile07", 15, 15, 531, 343 }, new object[] { "tile06", 5, 15, 530, 199 },
+            new object[] { "tile11", 5, 25, 685, 186 }, new object[] { "tile12", 15, 25, 690, 333 }, new object[] { "tile13", 25, 25, 697, 496 }, new object[] { "tile14", 35, 25, 703, 658 }, new object[] { "tile15", 45, 25, 710, 809 },
+            new object[] { "tile20", 45, 35, 871, 799 }, new object[] { "tile19", 35, 35, 865, 650 }, new object[] { "tile18", 25, 35, 860, 489 }, new object[] { "tile17", 15, 35, 848, 326 }, new object[] { "tile16", 5, 35, 842, 179 },
+            new object[] { "tile21", 5, 45, 992, 182 }, new object[] { "tile22", 15, 45, 1007, 325 }, new object[] { "tile23", 25, 45, 1016, 485 }, new object[] { "tile24", 35, 45, 1021, 647 }, new object[] { "tile25", 45, 45, 1019, 791 },
+        };
+        // Each tile a 9 x 9 square at its centroid, a quarter the size (so 360 x 270).
+        var labels = new LitLabels(360, 270);
+        for (int i = 0; i < tiles.Length; i++)
+        {
+            int stride;
+            var frame = Frame.Make(360, 270, 10, out stride);
+            Frame.Fill(frame, stride, (int)tiles[i][3] / 4 - 4, (int)tiles[i][4] / 4 - 4, 9, 9, 250);
+            labels.Add(LitRegion.Above(frame, 360, 270, stride, 100), i + 1);
+        }
+        var map = new TileMap(tiles.Select(t => (string)t[0]).ToArray(), labels);
+        var fit = ArenaCoordinates.Fit(map, tiles.ToDictionary(t => (string)t[0], t => new[] { (double)(int)t[1], (double)(int)t[2] }));
+        Assert.IsTrue(fit.Mirrored);
+        Assert.AreEqual(-88, fit.RotationDeg, 3, "as the calibration read it");
+        var problem = fit.Problem();
+        StringAssert.StartsWith(problem, "the tile map is transposed (its rows are the camera's columns) against rig.yml's ledArena.main tiles: in the camera's image rig.yml's xCm runs down the image and yCm runs to the right");
+        StringAssert.Contains(problem, "mirrored true), not to the right and down the image as the lab numbers the tiles");
+        StringAssert.Contains(problem, "tile02 lies below tile01 in the image, not right of it;");
     }
 
     [TestMethod]

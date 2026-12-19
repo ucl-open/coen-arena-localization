@@ -322,15 +322,17 @@ public class TileMap
             map.Add("fitPixelToCm", Coordinates.PixelToCm);
             map.Add("fitRmsErrorCm", Coordinates.RmsErrorCm);
             map.Add("fitMaxErrorAllowedCm", Coordinates.MaxErrorCm);
-            // As app-rig-control's LED map (led_map.py) gives them, xCm to the right and yCm down the image. An upright camera
-            // reads about 0 and false; a whole 5 x 5 arena wired reversed fits with no error as a half turn (about 180, false),
-            // as a camera turned round does.
+            // As app-rig-control's LED map (led_map.py) gives them, xCm to the right and yCm down the image. rig.yml's tiles are
+            // numbered as the camera sees the floor, so a map that was not refused reads false and within the allowed turn of 0.
             map.Add("cameraRotationDeg", Coordinates.RotationDeg);
+            map.Add("cameraRotationMaxAllowedDeg", ArenaCoordinates.MaxRotationDeg);
             map.Add("mirrored", Coordinates.Mirrored);
             foreach (var row in rows)
             {
                 double error;
                 if (Coordinates.TileErrorsCm.TryGetValue((string)row["tile"], out error)) row.Add("fitErrorCm", error);
+                // From where the other tiles put it (ArenaCoordinates.PlaceErrorsCm), judged against fitMaxErrorAllowedCm.
+                if (Coordinates.PlaceErrorsCm.TryGetValue((string)row["tile"], out error)) row.Add("placeErrorCm", error);
             }
         }
         map.Add("tiles", rows);
@@ -590,7 +592,8 @@ public class TileMapping
         if (small != null) throw new InvalidOperationException("TileMapper: " + small + ".");
         if (centresCm != null)
         {
-            // Before Ready: swapped tiles map cleanly but put the live cm wrong.
+            // Before Ready: swapped tiles map cleanly but put the live cm wrong, and a layout turned or mirrored against the
+            // camera (a reversed strip, a transposed layout) fits with no error but lights each tile somewhere else.
             var fit = ArenaCoordinates.Fit(map, centresCm);
             var problem = fit.Problem();
             if (problem != null) throw new InvalidOperationException("TileMapper: " + problem + ".");
@@ -667,7 +670,7 @@ public class TileMapper
     [Description("The smallest run of lit pixels counted as a spot, for the dark level and each tile's peak; smaller ones (hot pixels) are noise.")]
     public int MinSpotPixels { get; set; }
 
-    [Description("Each tile's centre on the floor as name:xCm:yCm, separated by commas (rig.yml's ledArena tiles' xCm and yCm, ArenaLayout's CentreList); the finished map is fitted to them, and a tile the fit puts more than half the smallest tile pitch from its centre stops the mapping. Blank, unset, is refused.")]
+    [Description("Each tile's centre on the floor as name:xCm:yCm, separated by commas (rig.yml's ledArena tiles' xCm and yCm, ArenaLayout's CentreList); the finished map is fitted to them, and a tile more than half the smallest tile pitch from where the other tiles put it, or a layout mirrored or turned more than ArenaCoordinates.MaxRotationDeg against the camera (the tiles are numbered as it sees the floor), stops the mapping. Blank, unset, is refused.")]
     public string TileCentres { get; set; }
 
     internal TileMapping Create()
