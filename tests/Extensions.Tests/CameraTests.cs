@@ -136,35 +136,69 @@ public class TileMapperTests
         { "tile01", new[] { 1, 1, 8, 8 } }, { "tile02", new[] { 11, 1, 8, 8 } }, { "tile03", new[] { 21, 2, 7, 7 } },
     };
 
-    static List<TileMapStep> Run(TileMapping mapping, Dictionary<string, int[]> places, List<string> commands)
+    /// <summary>The LED arena as the mapping sees it, a camera frame at a time (150 a second): each command sent is numbered from
+    /// 1, as the LedArena piece numbers frames, shown and confirmed Lag frames later (never with Lag -1); with Stale, each send
+    /// is at once followed by a late confirmation of the frame before it.</summary>
+    internal sealed class FakeArena
     {
+        readonly List<Tuple<int, int, TileLight>> pending = new List<Tuple<int, int, TileLight>>();   // due frame, number, light
+        int now;
+        public int Sent;    // frames the piece had numbered before the mapping listened (their lines unheard)
+        public int Lag;
+        public bool Stale;
+        public TileLight Displayed = TileLight.Off;
+
+        // The frame's step, then the lines that come before the next frame (each confirmation shows its light).
+        public TileMapStep Step(TileMapping mapping, byte[] frame, int width, int height, int stride)
+        {
+            var step = mapping.Step(frame, width, height, stride, now / 150.0);
+            if (step.Light != null)
+            {
+                Sent++;
+                if (Stale && Sent > 1) pending.Add(Tuple.Create(now, Sent - 1, (TileLight)null));
+                if (Lag >= 0) pending.Add(Tuple.Create(now + Lag, Sent, step.Light));
+            }
+            foreach (var due in pending.Where(p => p.Item1 <= now).ToList())
+            {
+                pending.Remove(due);
+                if (due.Item3 != null) Displayed = due.Item3;
+                mapping.Shown(due.Item2);
+            }
+            now++;
+            return step;
+        }
+    }
+
+    static List<TileMapStep> Run(TileMapping mapping, Dictionary<string, int[]> places, List<string> commands, FakeArena arena = null)
+    {
+        arena = arena ?? new FakeArena();
         var steps = new List<TileMapStep>();
-        var shown = TileLight.Off;
-        for (int frames = 0; frames < 200 && !mapping.Done; frames++)
+        for (int frames = 0; frames < 2000 && !mapping.Done; frames++)
         {
             int stride;
             var frame = Frame.Make(30, 10, 10, out stride);
             int[] at;
+            var shown = arena.Displayed;
             if (!shown.IsOff && places.TryGetValue(shown.Tile, out at)) Frame.Fill(frame, stride, at[0], at[1], at[2], at[3], 250);
-            var step = mapping.Step(frame, 30, 10, stride);
+            var step = arena.Step(mapping, frame, 30, 10, stride);
             steps.Add(step);
-            if (step.Light != null)
-            {
-                shown = step.Light;
-                commands.Add(shown.ToString());
-            }
+            if (step.Light != null) commands.Add(step.Light.ToString());
         }
         return steps;
     }
 
-    [TestMethod]
-    public void EachTileIsLitInTurnAndMapped()
+    [DataTestMethod]
+    [DataRow(0, false, 0)]
+    [DataRow(4, false, 0)]   // the arena shows each frame 4 camera frames after the send: settleFrames 2 alone would read it dark
+    [DataRow(4, true, 0)]    // and each send is followed at once by a late confirmation of the frame before it, which clears nothing
+    [DataRow(4, false, 6)]   // the arena had shown 6 frames before the mapping listened: its first command takes frame 7
+    public void EachTileIsLitInTurnAndMappedOnceTheArenaSaysItShowedIt(int lag, bool stale, int before)
     {
         var commands = new List<string>();
-        var steps = Run(new TileMapping(new[] { "tile01", "tile02", "tile03" }, 100, 2), Places, commands);
+        var steps = Run(new TileMapping(new[] { "tile01", "tile02", "tile03" }, 100, 2), Places, commands, new FakeArena { Lag = lag, Stale = stale, Sent = before });
         CollectionAssert.AreEqual(new[] { "off", "tile01 (255, 255, 255) at brightness 100", "off", "tile02 (255, 255, 255) at brightness 100", "off",
             "tile03 (255, 255, 255) at brightness 100", "off", "off at brightness 100" }, commands);
-        Assert.AreEqual(1 + 7 * 2, steps.Count, "the first frame, then each command after SettleFrames frames, then the map with every tile off");
+        Assert.AreEqual(1 + 7 * (lag + 2), steps.Count, "the first frame, then each command SettleFrames frames after its confirmation, then the map with every tile off");
         var map = steps.Last().Map;
         Assert.IsNotNull(map);
         Assert.IsTrue(steps.Take(steps.Count - 1).All(s => s.Map == null));
@@ -360,16 +394,15 @@ public class TileMapperTests
     static TileMap MapWith(int width, int height, Dictionary<string, Action<byte[], int>> paint, IDictionary<string, double[]> centresCm = null, Action<byte[], int> always = null)
     {
         var mapping = new TileMapping(paint.Keys.ToList(), 100, 1, centresCm);
-        var shown = TileLight.Off;
+        var arena = new FakeArena();
         for (int frames = 0; frames < 1000; frames++)
         {
             int stride;
             var frame = Frame.Make(width, height, 10, out stride);
             if (always != null) always(frame, stride);
-            if (!shown.IsOff) paint[shown.Tile](frame, stride);
-            var step = mapping.Step(frame, width, height, stride);
+            if (!arena.Displayed.IsOff) paint[arena.Displayed.Tile](frame, stride);
+            var step = arena.Step(mapping, frame, width, height, stride);
             if (step.Map != null) return step.Map;
-            if (step.Light != null) shown = step.Light;
         }
         Assert.Fail("the mapping never finished");
         return null;
@@ -482,18 +515,14 @@ public class TileMapperTests
     // goes into lights. Returns the map, or throws as the mapping does.
     static TileMap MapLit(TileMapping mapping, Action<byte[], int, TileLight> paint, List<TileLight> lights)
     {
-        var shown = TileLight.Off;
+        var arena = new FakeArena();
         for (int frames = 0; frames < 2000; frames++)
         {
             int stride;
             var frame = Frame.Make(30, 10, 10, out stride);
-            if (!shown.IsOff) paint(frame, stride, shown);
-            var step = mapping.Step(frame, 30, 10, stride);
-            if (step.Light != null)
-            {
-                shown = step.Light;
-                lights.Add(step.Light);
-            }
+            if (!arena.Displayed.IsOff) paint(frame, stride, arena.Displayed);
+            var step = arena.Step(mapping, frame, 30, 10, stride);
+            if (step.Light != null) lights.Add(step.Light);
             if (step.Map != null) return step.Map;
         }
         Assert.Fail("the mapping never finished");
@@ -587,15 +616,15 @@ public class TileMapperTests
     public void TheMapperRefusesUnsetSettingsAndMapsTheRigsTiles()
     {
         var none = Observable.Empty<Timestamped<VideoDataFrame>>();
-        var e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", SettleFrames = 2 }.Process(none).ToList().Wait());
+        var e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", SettleFrames = 2 }.Process(none, Observable.Never<string>()).ToList().Wait());
         StringAssert.Contains(e.Message, "Brightness is unset: map it from rig.yml's ledArena brightness");
-        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", Brightness = 100 }.Process(none).ToList().Wait());
+        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", Brightness = 100 }.Process(none, Observable.Never<string>()).ToList().Wait());
         StringAssert.Contains(e.Message, "SettleFrames is unset");
-        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = " , ", Brightness = 100, SettleFrames = 2 }.Process(none).ToList().Wait());
+        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = " , ", Brightness = 100, SettleFrames = 2 }.Process(none, Observable.Never<string>()).ToList().Wait());
         StringAssert.Contains(e.Message, "Tiles is unset: map it from rig.yml's ledArena tiles");
-        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", Brightness = 100, SettleFrames = 2 }.Process(none).ToList().Wait());
+        e = Assert.ThrowsException<InvalidOperationException>(() => new TileMapper { Tiles = "tile01", Brightness = 100, SettleFrames = 2 }.Process(none, Observable.Never<string>()).ToList().Wait());
         StringAssert.Contains(e.Message, "TileCentres is unset");
-        Assert.AreEqual(0, new TileMapper { Tiles = "tile01", Brightness = 100, SettleFrames = 2, TileCentres = "tile01:0:0" }.Process(none).ToList().Wait().Count);
+        Assert.AreEqual(0, new TileMapper { Tiles = "tile01", Brightness = 100, SettleFrames = 2, TileCentres = "tile01:0:0" }.Process(none, Observable.Never<string>()).ToList().Wait().Count);
         // Whatever rig.yml names its tiles, in its order: 30 of them here, none of the old tile01 to tile25 pattern, each 2 pixels
         // square (a spot under MinSpotPixels, 3, is noise).
         var names = Enumerable.Range(0, 30).Select(i => "floor-" + (char)('a' + i % 26) + i).ToArray();
@@ -608,6 +637,85 @@ public class TileMapperTests
         Assert.IsTrue(commands.Contains(names[29] + " (255, 255, 255) at brightness 100") && commands.Contains(names[0] + " (255, 255, 255) at brightness 100"));
         Assert.ThrowsException<ArgumentException>(() => new TileMapping(new[] { "tile01", "tile01" }, 100, 1));
         Assert.ThrowsException<ArgumentException>(() => new TileMapping(new[] { "tile01", "" }, 100, 1));
+    }
+
+    [TestMethod]
+    public void ACommandTheArenaNeverSaysItShowedStopsTheMappingAfterShownSeconds()
+    {
+        // No confirmation at all: LedArena-Main.Data not given to TileMapper.
+        var mapping = new TileMapping(new[] { "tile01", "tile02", "tile03" }, 100, 2);
+        var commands = new List<string>();
+        var e = Assert.ThrowsException<InvalidOperationException>(() => Run(mapping, Places, commands, new FakeArena { Lag = -1 }));
+        StringAssert.Contains(e.Message, "TileMapper: the LED arena did not say it showed the first frame, sent at camera time 0.000 s, within 3 s (at 3.007 s)");
+        StringAssert.Contains(e.Message, "Check that the workflow gives TileMapper LedArena-Main.Data");
+        CollectionAssert.AreEqual(new[] { "off" }, commands, "nothing more is sent while the first command waits");
+        Assert.IsTrue(mapping.Awaiting);
+        // A confirmation of another frame, heard while waiting, is named.
+        mapping = new TileMapping(new[] { "tile01" }, 100, 2);
+        int stride;
+        var frame = Frame.Make(30, 10, 10, out stride);
+        mapping.Shown(2);   // heard before the first command, so it must name frame 3
+        mapping.Step(frame, 30, 10, stride, 0);
+        Assert.AreEqual(3, mapping.ExpectedFrame);
+        mapping.Shown(7);
+        Assert.IsTrue(mapping.Awaiting, "frame 7 is not frame 3");
+        e = Assert.ThrowsException<InvalidOperationException>(() => mapping.Step(frame, 30, 10, stride, 3.5));
+        StringAssert.Contains(e.Message, "did not say it showed frame 3");
+        StringAssert.Contains(e.Message, "it said it showed frame 7 instead");
+        // With nothing heard before it, the first command takes whatever frame comes first.
+        mapping = new TileMapping(new[] { "tile01" }, 100, 2);
+        mapping.Step(frame, 30, 10, stride, 0);
+        Assert.AreEqual(-1, mapping.ExpectedFrame);
+        mapping.Shown(41);
+        Assert.IsFalse(mapping.Awaiting, "the first line heard confirms the first command");
+        // The frame after the last confirmed, wrapping at 16 bits as the arena echoes it.
+        mapping = new TileMapping(new[] { "tile01" }, 100, 1);
+        mapping.Shown(65535);
+        mapping.Step(frame, 30, 10, stride, 0);
+        Assert.AreEqual(0, mapping.ExpectedFrame);
+    }
+
+    [TestMethod]
+    public void TheMapperTakesTheArenasLinesBeforeEachFrameAndOnlyBitmaskShownOnes()
+    {
+        Assert.AreEqual(12, TileMapper.ShownFrame("ARDUINO :: MSG - Bitmask shown, frame 12"));
+        foreach (var other in new[] { "ARDUINO :: MSG - Brightness 100", "ARDUINO :: MSG - Bitmask shown, frame ", "ARDUINO :: MSG - Bitmask shown, frame 1x",
+            "ARDUINO :: MSG - Bitmask shown, frame 70000", "ARDUINO :: ERR - Bad checksum on a 0xFE packet, nothing shown", "LedArena ready", null })
+            Assert.AreEqual(-1, TileMapper.ShownFrame(other), other ?? "null");
+        // Through Process: each confirmation comes as a line between camera frames, 3 frames after its send, among other lines.
+        const int lag = 3, settle = 2;
+        var frames = new Subject<Tuple<OpenCV.Net.IplImage, double>>();
+        var lines = new Subject<string>();
+        var steps = new List<TileMapStep>();
+        var due = new List<Tuple<int, int, TileLight>>();
+        int now = 0, sent = 0;
+        var displayed = TileLight.Off;
+        Exception failed = null;
+        var mapper = new TileMapper { Tiles = "tile01,tile02,tile03", Brightness = 100, SettleFrames = settle, TileCentres = "tile01:4.5:4.5,tile02:14.5:4.5,tile03:24:5" };
+        mapper.Process(frames, lines).Subscribe(step =>
+        {
+            steps.Add(step);
+            if (step.Light != null) due.Add(Tuple.Create(now + lag + 1, ++sent, step.Light));   // lag frames go by unshown
+        }, error => failed = error);
+        for (; now < 500 && failed == null && (steps.Count == 0 || steps.Last().Map == null); now++)
+        {
+            foreach (var line in due.Where(d => d.Item1 == now).ToList())
+            {
+                displayed = line.Item3;
+                lines.OnNext("ARDUINO :: MSG - Brightness 100");
+                lines.OnNext("ARDUINO :: MSG - Bitmask shown, frame " + line.Item2);
+                lines.OnNext("ARDUINO :: MSG - Bitmask (immediate)");
+            }
+            int stride;
+            var pixels = Frame.Make(30, 10, 10, out stride);
+            if (!displayed.IsOff) Frame.Fill(pixels, stride, Places[displayed.Tile][0], Places[displayed.Tile][1], Places[displayed.Tile][2], Places[displayed.Tile][3], 250);
+            var image = new OpenCV.Net.IplImage(new OpenCV.Net.Size(30, 10), OpenCV.Net.IplDepth.U8, 1);
+            for (int y = 0; y < 10; y++) System.Runtime.InteropServices.Marshal.Copy(pixels, y * stride, image.ImageData + y * image.WidthStep, 30);
+            frames.OnNext(Tuple.Create(image, now / 150.0));
+        }
+        Assert.IsNull(failed, failed == null ? "" : failed.Message);
+        Assert.IsNotNull(steps.Last().Map);
+        Assert.AreEqual(1 + 7 * (lag + settle), steps.Count, "each line handed before the frame it came before: settleFrames from that frame");
     }
 
     [TestMethod]

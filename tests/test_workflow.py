@@ -68,6 +68,10 @@ def test_the_tiles_are_mapped_before_ready_once_the_arena_is_up():
     (arena_up,) = [a for a, b, _ in edges if b == take]
     assert nodes[arena_up].findtext(SCR + "Expression") == 'it == "LedArena-Main"'
     assert _into(nodes, edges, arena_up) == {"Source1": "ReadyStages"}
+    # Each command read settleFrames from the arena's Bitmask shown line for it, not from the send: its lines are the
+    # mapper's other input (TileMapper has no one-input Process, so a workflow without them does not build).
+    inputs = {label: name for label, name in _into(nodes, edges, mapper).items() if name not in ("rx:SubscribeWhen", "PropertyMapping")}
+    assert inputs == {"Source4": "LedArena-Main.Data"}
     mapped = {p.get("Name"): p.get("Selector") for a, b, _ in edges if b == mapper and nodes[a].get(XSI) == "PropertyMapping"
               for p in nodes[a].iter(W + "Property")}
     assert mapped == {"Brightness": "Settings.Brightness", "SettleFrames": "Settings.TileMapping.SettleFrames", "Tiles": "TileList",

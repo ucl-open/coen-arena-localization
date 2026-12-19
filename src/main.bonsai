@@ -182,7 +182,7 @@
             </Expression>
             <Expression xsi:type="GroupWorkflow">
               <Name>TileMapping</Name>
-              <Description>Before Ready, once the LED arena is up (its LedArena-Main stage) and the camera sends frames: every tile off and its dark level taken, then each tile lit white alone at rig.yml's ledArena brightness, raised for the mapping only (1, 2, 4 ... 255) until every tile peaks 40 grey levels above the dark level, and its pixels above the threshold halfway between the dark level and the dimmest tile's peak taken, each command held tileMapping.settleFrames frames (TileMapper, the tiles rig.yml's ledArena.main.tiles); every tile off at rig.yml's brightness again before Ready, so the trials are shown at it; the map fitted to their centres (xCm, yCm) and refused when a tile is more than half the smallest tile pitch off. Each step's light goes to the arena (ArenaCommands); the finished map is published once (TileMap), announced as the Ready stage TilesMapped and written as Settings_TileMap at Go, with the mapping's brightness and threshold.</Description>
+              <Description>Before Ready, once the LED arena is up (its LedArena-Main stage) and the camera sends frames: every tile off and its dark level taken, then each tile lit white alone at rig.yml's ledArena brightness, raised for the mapping only (1, 2, 4 ... 255) until every tile peaks 40 grey levels above the dark level, and its pixels above the threshold halfway between the dark level and the dimmest tile's peak taken, each command read tileMapping.settleFrames camera frames after the arena said it showed it (its Arduino's 'Bitmask shown, frame N' line for that frame on LedArena-Main.Data, TileMapper's second input, without which it does not build; none within 3 s stops the mapping) (TileMapper, the tiles rig.yml's ledArena.main.tiles); every tile off at rig.yml's brightness again before Ready, so the trials are shown at it; the map fitted to their centres (xCm, yCm) and refused when a tile is more than half the smallest tile pitch off. Each step's light goes to the arena (ArenaCommands); the finished map is published once (TileMap), announced as the Ready stage TilesMapped and written as Settings_TileMap at Go, with the mapping's brightness and threshold.</Description>
               <Workflow>
                 <Nodes>
                   <Expression xsi:type="SubscribeSubject">
@@ -220,6 +220,9 @@
                       <Property Name="Tiles" Selector="TileList" />
                       <Property Name="TileCentres" Selector="CentreList" />
                     </PropertyMappings>
+                  </Expression>
+                  <Expression xsi:type="SubscribeSubject">
+                    <Name>LedArena-Main.Data</Name>
                   </Expression>
                   <Expression xsi:type="Combinator">
                     <Combinator xsi:type="ext:TileMapper" />
@@ -266,19 +269,20 @@
                   <Edge From="1" To="2" Label="Source1" />
                   <Edge From="2" To="3" Label="Source1" />
                   <Edge From="3" To="4" Label="Source2" />
-                  <Edge From="4" To="9" Label="Source1" />
+                  <Edge From="4" To="10" Label="Source1" />
                   <Edge From="5" To="6" Label="Source1" />
-                  <Edge From="6" To="9" Label="Source2" />
+                  <Edge From="6" To="10" Label="Source2" />
                   <Edge From="7" To="8" Label="Source1" />
-                  <Edge From="8" To="9" Label="Source3" />
-                  <Edge From="9" To="10" Label="Source1" />
-                  <Edge From="11" To="12" Label="Source1" />
+                  <Edge From="8" To="10" Label="Source3" />
+                  <Edge From="9" To="10" Label="Source4" />
+                  <Edge From="10" To="11" Label="Source1" />
                   <Edge From="12" To="13" Label="Source1" />
                   <Edge From="13" To="14" Label="Source1" />
-                  <Edge From="15" To="16" Label="Source1" />
+                  <Edge From="14" To="15" Label="Source1" />
                   <Edge From="16" To="17" Label="Source1" />
-                  <Edge From="18" To="19" Label="Source1" />
+                  <Edge From="17" To="18" Label="Source1" />
                   <Edge From="19" To="20" Label="Source1" />
+                  <Edge From="20" To="21" Label="Source1" />
                 </Edges>
               </Workflow>
             </Expression>
