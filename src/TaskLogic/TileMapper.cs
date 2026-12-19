@@ -432,8 +432,13 @@ public static class LitSpots
 }
 
 /// <summary>
-/// Mapping the tiles, apart from Bonsai so a test can run it, one camera frame at a time, each command held SettleFrames frames
-/// before its frame is read. Every tile off: that frame's dark level D (LitSpots.DarkLevel). Then each tile lit white alone at
+/// Mapping the tiles, apart from Bonsai so a test can run it, one camera frame at a time, each command read on the
+/// SettleFrames-th frame from the first after the arena said it showed that command's frame (Shown: its Arduino's
+/// "Bitmask shown, frame N" line, 27 to 107 ms after the send on PINK-ACUTE, more at a new brightness), so SettleFrames covers
+/// only the camera's own delay. The confirmation must name the frame sent last: the LedArena piece numbers every frame it
+/// writes from 1 and the sketch echoes its low 16 bits, so the frame sent is the one after the last confirmed (the first
+/// frame 1) while the mapping is the arena's only sender, and a late confirmation of an earlier frame cannot clear the wait.
+/// A command the arena has not said it showed within ShownSeconds of camera time stops the mapping. Every tile off: that frame's dark level D (LitSpots.DarkLevel). Then each tile lit white alone at
 /// rig.yml's brightness, every tile off between, the off frame before each tile its background (a pixel bright with every tile
 /// off is no tile's). A tile whose lit pixels (above D, background left out) peak under D + PeakMargin starts the tiles again
 /// at the next brightness of Ladder above rig.yml's; at 255, every tile is lit and any still dim stops the mapping. Once every
@@ -466,8 +471,14 @@ public class TileMapping
     bool started;
     int tile = -1;      // the tile lit (or last lit) at this rung, -1 before the first
     bool lit;
-    int frames;         // frames since the last command
+    int frames;         // frames since the arena said it showed the last command
     bool done;
+    bool awaiting;      // the last command not yet said shown by the arena
+    double sentAt;      // the camera time of the frame the last command was sent on
+    int lastShown;      // the frame number of the last Bitmask shown line heard, low 16 bits
+    bool heard;         // whether any Bitmask shown line has been heard: before one, the first command takes the first that comes
+    int expected;       // the frame number the last command's confirmation must name
+    readonly List<int> stray = new List<int>();   // confirmations heard while waiting that named another frame
 
     /// <summary>The mapping of <paramref name="tiles"/>, starting at rig.yml's <paramref name="rigBrightness"/>; with
     /// <paramref name="centresCm"/> (each tile's {x, y} in cm, rig.yml's xCm, yCm), the finished map is fitted to them
@@ -493,7 +504,18 @@ public class TileMapping
         offFrames = new byte[this.tiles.Length][];
         litFrames = new byte[this.tiles.Length][];
         peaks = new int[this.tiles.Length];
+        ShownSeconds = DefaultShownSeconds;
     }
+
+    /// <summary>How long, in seconds of camera time from a send, the arena may take to say it showed the frame: longer than
+    /// the LedArena piece waits for each answer (its ReplySeconds, 2 s), which stops the workflow itself on a board that does
+    /// not answer, so this ends only a mapping that does not hear the answers (LedArena-Main.Data not given to TileMapper) or
+    /// whose frame another sender's replaced.</summary>
+    public const double DefaultShownSeconds = 3;
+
+    /// <summary>Gets or sets how long, in seconds of camera time from a send, the arena may take to say it showed the frame
+    /// (DefaultShownSeconds) before the mapping stops.</summary>
+    public double ShownSeconds { get; set; }
 
     /// <summary>Gets whether the map is finished.</summary>
     public bool Done { get { return done; } }
@@ -501,8 +523,35 @@ public class TileMapping
     /// <summary>Gets the brightness the tiles are lit at now.</summary>
     public int Brightness { get { return rungs[rung]; } }
 
-    /// <summary>The step after one 8-bit grey frame (<paramref name="stride"/> bytes a row); the first frame turns every tile off.</summary>
-    public TileMapStep Step(byte[] gray, int width, int height, int stride)
+    /// <summary>Gets whether the last command sent waits for the arena to say it showed it.</summary>
+    public bool Awaiting { get { return awaiting; } }
+
+    /// <summary>Gets the frame number (low 16 bits) the last command's confirmation must name; -1 for the first command
+    /// when no Bitmask shown line has been heard yet, which takes the first that comes.</summary>
+    public int ExpectedFrame { get { return expected; } }
+
+    /// <summary>The arena said it showed frame <paramref name="frame"/> (its Arduino's "Bitmask shown, frame N" line, N the
+    /// frame number's low 16 bits): when it is the frame sent last, that command is shown and its SettleFrames count from the
+    /// next camera frame. Any other (a late confirmation of an earlier frame, another sender's) clears nothing; each moves on
+    /// the number the next command's frame will have.</summary>
+    public void Shown(int frame)
+    {
+        if (frame < 0 || frame > 65535) throw new ArgumentOutOfRangeException("frame", "TileMapping: a frame number the arena echoes is 0 to 65535.");
+        lastShown = frame;
+        heard = true;
+        if (!awaiting || done) return;
+        if (expected >= 0 && frame != expected)
+        {
+            stray.Add(frame);
+            return;
+        }
+        awaiting = false;
+        frames = 0;
+    }
+
+    /// <summary>The step after one 8-bit grey frame (<paramref name="stride"/> bytes a row) taken at camera time
+    /// <paramref name="seconds"/> (the Harp time); the first frame turns every tile off.</summary>
+    public TileMapStep Step(byte[] gray, int width, int height, int stride, double seconds)
     {
         if (done) throw new InvalidOperationException("TileMapping: the map is finished.");
         if (gray == null || width < 1 || height < 1 || stride < width || gray.Length < stride * (height - 1) + width) throw new ArgumentException("TileMapping: the frame's size does not match its pixels.");
@@ -511,10 +560,14 @@ public class TileMapping
             started = true;
             this.width = width;
             this.height = height;
-            frames = 0;
-            return new TileMapStep { Light = TileLight.Off };
+            return Send(new TileMapStep { Light = TileLight.Off }, seconds);
         }
         if (width != this.width || height != this.height) throw new InvalidOperationException(string.Format("TileMapping: the frame is {0}x{1}, not {2}x{3} as the first.", width, height, this.width, this.height));
+        if (awaiting)
+        {
+            if (seconds - sentAt <= ShownSeconds) return new TileMapStep();
+            throw new InvalidOperationException(NotShown(seconds));
+        }
         frames++;
         if (frames < settleFrames) return new TileMapStep();
         frames = 0;
@@ -523,7 +576,7 @@ public class TileMapping
         {
             lit = false;
             Measure(frame);
-            return new TileMapStep { Light = TileLight.Off };
+            return Send(new TileMapStep { Light = TileLight.Off }, seconds);
         }
         // This frame has every tile off: the first gives the dark level, and each is the next tile's background.
         if (darkLevel < 0)
@@ -536,11 +589,34 @@ public class TileMapping
             tile++;
             offFrames[tile] = frame;
             lit = true;
-            return new TileMapStep { Light = new TileLight(tiles[tile], 255, 255, 255).WithBrightness(Brightness) };
+            return Send(new TileMapStep { Light = new TileLight(tiles[tile], 255, 255, 255).WithBrightness(Brightness) }, seconds);
         }
         if (dim.Count > 0) throw new InvalidOperationException(Dim());
         done = true;
         return new TileMapStep { Map = Map(), Light = TileLight.Off.WithBrightness(rigBrightness) };
+    }
+
+    // A command sent on the frame at camera time seconds: it waits for the confirmation of the frame after the last confirmed.
+    TileMapStep Send(TileMapStep step, double seconds)
+    {
+        sentAt = seconds;
+        frames = 0;
+        awaiting = true;
+        // Before any line is heard (the arena showed frames before the mapping listened, such as its connect-time blackout),
+        // the first confirmation is taken: that first command turns every tile off, so an early one reads nothing wrong.
+        expected = heard ? (lastShown + 1) % 65536 : -1;
+        stray.Clear();
+        return step;
+    }
+
+    string NotShown(double seconds)
+    {
+        var heard = stray.Count == 0 ? "none came" : "it said it showed frame " + string.Join(", ", stray.Distinct()) + " instead (another sender's frame, or one lost)";
+        var which = expected >= 0 ? "frame " + expected : "the first frame";
+        var line = expected >= 0 ? "'Bitmask shown, frame " + expected + "'" : "'Bitmask shown, frame N'";
+        return string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "TileMapper: the LED arena did not say it showed {0}, sent at camera time {1:F3} s, within {2:0.###} s (at {3:F3} s): each command waits for its Arduino's {5} line on LedArena-Main.Data before its settleFrames are counted, and {4}. Check that the workflow gives TileMapper LedArena-Main.Data, that nothing else sends LedArena-Main.Commands while the tiles are mapped, and the arena's USB cable.",
+            which, sentAt, ShownSeconds, seconds, heard, line);
     }
 
     // The lit tile's peak above the dark level, its background left out; under the margin, the next rung starts the tiles again,
@@ -645,7 +721,7 @@ public class TileMapping
 }
 
 [Combinator]
-[Description("Maps where each floor tile is in the overhead camera's image (TileMapping): every tile off, its dark level D (the lowest grey level with no spot of MinSpotPixels pixels), then each tile lit white alone at rig.yml's Brightness, raised for the mapping only along 1, 2, 4 ... 128, 255 until every tile peaks PeakMargin above D; the tiles' pixels above the threshold halfway between D and the dimmest tile's peak are taken, each command held SettleFrames frames. Each output is a step: Light (send it to the LED arena; null for none; the last every tile off at rig.yml's Brightness) and, last, Map (to StartZone, and Map.Json() as Settings_TileMap, with the brightness and threshold used); the sequence ends after the map. No tile seen at 255 stops it. Tiles is rig.yml's ledArena tiles, Brightness its brightness and SettleFrames its tileMapping; unset, it refuses to run.")]
+[Description("Maps where each floor tile is in the overhead camera's image (TileMapping): every tile off, its dark level D (the lowest grey level with no spot of MinSpotPixels pixels), then each tile lit white alone at rig.yml's Brightness, raised for the mapping only along 1, 2, 4 ... 128, 255 until every tile peaks PeakMargin above D; the tiles' pixels above the threshold halfway between D and the dimmest tile's peak are taken, each command read SettleFrames camera frames after the arena said it showed it (its 'Bitmask shown, frame N' line for that frame on LedArena-Main.Data, the second input; none within ShownSeconds stops the mapping). Each output is a step: Light (send it to the LED arena; null for none; the last every tile off at rig.yml's Brightness) and, last, Map (to StartZone, and Map.Json() as Settings_TileMap, with the brightness and threshold used); the sequence ends after the map. No tile seen at 255 stops it. Tiles is rig.yml's ledArena tiles, Brightness its brightness and SettleFrames its tileMapping; unset, it refuses to run.")]
 [WorkflowElementCategory(ElementCategory.Transform)]
 public class TileMapper
 {
@@ -653,6 +729,7 @@ public class TileMapper
     {
         PeakMargin = 40;
         MinSpotPixels = 3;
+        ShownSeconds = TileMapping.DefaultShownSeconds;
     }
 
     [Description("The tiles to map, separated by commas, in order (rig.yml's ledArena tiles, mapped from the arena's entry); blank, unset, is refused.")]
@@ -661,7 +738,7 @@ public class TileMapper
     [Description("rig.yml's ledArena brightness, 1 to 255: the mapping starts at it, raises it only while mapping, and sets it back before Ready; 0, unset, is refused.")]
     public int Brightness { get; set; }
 
-    [Description("Frames to wait after each command before the frame is read, 1 or more (rig.yml ledArena tileMapping.settleFrames); 0, unset, is refused.")]
+    [Description("Camera frames to wait, from the first after the arena said it showed each command (its 'Bitmask shown, frame N' line on LedArena-Main.Data, the second input), before the frame is read, 1 or more (rig.yml ledArena tileMapping.settleFrames); 0, unset, is refused.")]
     public int SettleFrames { get; set; }
 
     [Description("How many grey levels above the all-off frame's dark level every tile's brightest pixel must be before the tiles are mapped at that brightness (the LED map calibration's 40).")]
@@ -684,26 +761,57 @@ public class TileMapper
         return new TileMapping(names, Brightness, SettleFrames, centres, PeakMargin, MinSpotPixels);
     }
 
-    public IObservable<TileMapStep> Process(IObservable<Timestamped<VideoDataFrame>> source)
+    [Description("Seconds of camera time from a send after which a command the arena has not said it showed (no 'Bitmask shown, frame N' line for it on LedArena-Main.Data) stops the mapping: longer than the LedArena piece's own 2 s wait for each answer.")]
+    public double ShownSeconds { get; set; }
+
+    /// <summary>The frame number (low 16 bits) of the arena's "Bitmask shown, frame N" line (LedArenaLink.FrameShown); -1
+    /// for any other line.</summary>
+    public static int ShownFrame(string line)
     {
-        return Process(source.Select(frame => frame.Value.Image));
+        int frame;
+        if (line == null || !line.StartsWith(LedArenaLink.FrameShown, StringComparison.Ordinal)) return -1;
+        if (!int.TryParse(line.Substring(LedArenaLink.FrameShown.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out frame) || frame > 65535) return -1;
+        return frame;
     }
 
-    public IObservable<TileMapStep> Process(IObservable<IplImage> source)
+    /// <summary>The steps from the overhead camera's frames and the lines the arena's Arduino sends (LedArena-Main.Data):
+    /// both are needed, so a workflow that does not give the lines does not build.</summary>
+    public IObservable<TileMapStep> Process(IObservable<Timestamped<VideoDataFrame>> frames, IObservable<string> lines)
+    {
+        return Process(frames.Select(frame => Tuple.Create(frame.Value.Image, frame.Seconds)), lines);
+    }
+
+    /// <summary>The same from each frame's image and Harp time.</summary>
+    public IObservable<TileMapStep> Process(IObservable<Tuple<IplImage, double>> frames, IObservable<string> lines)
     {
         return Observable.Create<TileMapStep>(observer =>
         {
             var mapping = Create();
+            if (ShownSeconds > 0) mapping.ShownSeconds = ShownSeconds;
+            // The arena's confirmations, queued without a lock: the LedArena piece passes each line on under its own lock,
+            // and each step's command goes into the piece (its lock taken) from the frame handler, so a lock shared by the
+            // two could deadlock them. Each camera frame hands the mapping those come since the last, before its step.
+            var shown = new System.Collections.Concurrent.ConcurrentQueue<int>();
+            Exception linesFailed = null;
+            var replies = lines.Subscribe(line =>
+            {
+                var frame = ShownFrame(line);
+                if (frame >= 0) shown.Enqueue(frame);
+            }, error => System.Threading.Interlocked.CompareExchange(ref linesFailed, error, null));
             // Every step up to and including the one with the map, then the end.
-            return source.Subscribe(image =>
+            var watched = frames.Subscribe(frame =>
             {
                 if (mapping.Done) return;
                 TileMapStep step;
                 try
                 {
+                    var failed = System.Threading.Volatile.Read(ref linesFailed);
+                    if (failed != null) throw new InvalidOperationException("TileMapper: LedArena-Main.Data failed: " + failed.Message, failed);
+                    int number;
+                    while (shown.TryDequeue(out number)) mapping.Shown(number);
                     int width, height, stride;
-                    var gray = LitRegion.Gray(image, out width, out height, out stride);
-                    step = mapping.Step(gray, width, height, stride);
+                    var gray = LitRegion.Gray(frame.Item1, out width, out height, out stride);
+                    step = mapping.Step(gray, width, height, stride, frame.Item2);
                 }
                 catch (Exception e)
                 {
@@ -713,6 +821,7 @@ public class TileMapper
                 observer.OnNext(step);
                 if (step.Map != null) observer.OnCompleted();
             }, observer.OnError, observer.OnCompleted);
+            return new System.Reactive.Disposables.CompositeDisposable(watched, replies);
         });
     }
 }
