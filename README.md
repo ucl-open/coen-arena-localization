@@ -30,7 +30,7 @@ Three measures keep a mouse that sits at one spout, or keeps drinking, from pass
 
 One difference stays: the dome's response window always runs in full (`responseWindowAlwaysFull`), so every trial lasts the same whatever the mouse does, while here the first lick in the window ends the trial. A mouse that licks sooner here gets more trials and more water an hour, whether its choices are right or not; the dome gives no such gain.
 
-The starter curriculum (stages 0 to 2) lights the target spout's own tile on every trial, so the mouse goes to the lit spout; the stages differ only in the start zone, auto reward, these measures and their criteria. Its tiles are named (tile02 left, tile10 right, the rig template's `spoutTiles`), as the task file has no way to say "the target's spout tile": they must match the rig's `spoutTiles`.
+The starter curriculum (stages 0 to 2) lights the target spout's own tile on every trial, so the mouse goes to the lit spout; the stages differ only in the start zone, auto reward, these measures and their criteria. Its tiles are named (tile06 left, tile22 right, PINK-ACUTE's rig.yml `spoutTiles` since its tiles were renumbered from the LED map on 18 Dec 2026), as the task file has no way to say "the target's spout tile": they must match the rig's `spoutTiles`, so a rig with other spout tiles needs its own stage values.
 
 ## Data
 

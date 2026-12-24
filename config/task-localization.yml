@@ -13,9 +13,9 @@ taskParameters:
   curriculum:              # app-rig-control fills it at launch; empty here: Go refuses it
   trialConditions:         # the trial mix, one whole value: a curriculum stage's conditions replace it
     - weight: 10
-      set: { target: left, visualStimulus.tile: [tile02] }
+      set: { target: left, visualStimulus.tile: [tile06] }
     - weight: 10
-      set: { target: right, visualStimulus.tile: [tile10] }
+      set: { target: right, visualStimulus.tile: [tile22] }
   trialStructure:
     itiMinSeconds: [3.0]                    # s, from the last outcome (after any timeout) to the stimulus, with the mouse in the start zone
     itiMaxSeconds: [3.5]                    # s
@@ -23,7 +23,7 @@ taskParameters:
     stimulusToResponseWindowSeconds: [0.5]  # s, from the stimulus to the response window, as the dome task's; licks before it do not count
     responseWindowSeconds: [5.0]            # s; the first lick in it ends the trial, none by its end is noResponse
   visualStimulus:
-    tile: [tile02]           # the tile lit at the stimulus: a fallback no trial draws, as every condition sets its own with its target
+    tile: [tile06]           # the tile lit at the stimulus: a fallback no trial draws, as every condition sets its own with its target
     red: [255]               # 0 to 255
     green: [255]
     blue: [255]
