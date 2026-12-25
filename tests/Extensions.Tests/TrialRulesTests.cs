@@ -74,7 +74,7 @@ public class TrialRulesTests
         Assert.AreEqual("S00A-k7f2", rules.CurriculumStage);
         Assert.IsTrue(double.IsNaN(rules.MaxPenaltyLevelDbfs), "every penalty sound is mute");
         Assert.IsFalse(rules.PenaltyFlashes.Plays);
-        Assert.IsTrue(rules.CombinationsJson.Contains("tile10"));
+        Assert.IsTrue(rules.CombinationsJson.Contains("tile22"));
         Assert.IsNull(rules.Laser);
         Assert.IsNull(rules.CurrentStartZone, "no start zone before the first draw");
     }
@@ -110,15 +110,15 @@ public class TrialRulesTests
         // rig.yml's tiles, whatever their names: a task file naming them runs, and every tile it lights or starts in is checked
         // against them, a condition's too, naming the tile and listing the rig's.
         var named = new ArenaLayout("centre, north, south", "left,right");
-        var text = Fixture.Text(@"tile: \[tile17\]", "tile: [centre]", @"visualStimulus.tile: \[tile02\]", "visualStimulus.tile: [north]",
-            @"visualStimulus.tile: \[tile10\]", "visualStimulus.tile: [south]", @"(?m)^    tile: \[tile02\]", "    tile: [north]");
+        var text = Fixture.Text(@"tile: \[tile17\]", "tile: [centre]", @"visualStimulus.tile: \[tile06\]", "visualStimulus.tile: [north]",
+            @"visualStimulus.tile: \[tile22\]", "visualStimulus.tile: [south]", @"(?m)^    tile: \[tile06\]", "    tile: [north]");
         var trial = new TrialRules(text, named).Draw(null);
         Assert.AreEqual(trial.target == TargetWords.Left ? "north" : "south", trial.stimulusTile);
         Assert.AreEqual("centre", trial.startZoneTile);
         var refusal = Fixture.Refusal(Fixture.Text(), named);
-        StringAssert.Contains(refusal, "visualStimulus.tile tile02 is not a tile of rig.yml's ledArena.main.tiles (centre, north, south)");
+        StringAssert.Contains(refusal, "visualStimulus.tile tile06 is not a tile of rig.yml's ledArena.main.tiles (centre, north, south)");
         StringAssert.Contains(refusal, "startZone.tile tile17 is not a tile of rig.yml's ledArena.main.tiles (centre, north, south)");
-        StringAssert.Contains(Fixture.Refusal(Fixture.Text(@"visualStimulus.tile: \[tile10\]", "visualStimulus.tile: [tile99]")), "visualStimulus.tile tile99 is not a tile");
+        StringAssert.Contains(Fixture.Refusal(Fixture.Text(@"visualStimulus.tile: \[tile22\]", "visualStimulus.tile: [tile99]")), "visualStimulus.tile tile99 is not a tile");
         // A target the rig's spoutTiles has no tile for.
         StringAssert.Contains(Fixture.Refusal(Fixture.Text(), new ArenaLayout(Fixture.Arena.Tiles.Aggregate((a, b) => a + "," + b), "left")),
             "target right has no entry in rig.yml's ledArena.main.spoutTiles (left)");
@@ -131,27 +131,27 @@ public class TrialRulesTests
     [TestMethod]
     public void EachConditionSetsItsOwnTileSoNoTileIsDrawnApartFromItsTarget()
     {
-        // With the task's list, half a right condition's trials would light tile02 and reward the right spout: refused, once.
-        var both = Fixture.Text(@"(?m)^    tile: \[tile02\]", "    tile: [tile02, tile10]");
-        var refusal = Fixture.Refusal(Fixture.Text(@"set: \{ target: right, visualStimulus.tile: \[tile10\] \}", "set: { target: right, visualStimulus.red: [0, 255] }"));
+        // With the task's list, half a right condition's trials would light tile06 and reward the right spout: refused, once.
+        var both = Fixture.Text(@"(?m)^    tile: \[tile06\]", "    tile: [tile06, tile22]");
+        var refusal = Fixture.Refusal(Fixture.Text(@"set: \{ target: right, visualStimulus.tile: \[tile22\] \}", "set: { target: right, visualStimulus.red: [0, 255] }"));
         StringAssert.Contains(refusal, "trialConditions[1] (right): " + TrialDraw.TileWithTarget);
         Assert.AreEqual(1, Regex.Matches(refusal, "needs visualStimulus.tile").Count, refusal);
         // A condition's own list is its target's cues, and its tile need not be the spout's: each trial lights one of them.
-        var rules = Fixture.Rules(Fixture.Text(@"visualStimulus.tile: \[tile10\]", "visualStimulus.tile: [tile10, tile03]"));
+        var rules = Fixture.Rules(Fixture.Text(@"visualStimulus.tile: \[tile22\]", "visualStimulus.tile: [tile22, tile03]"));
         var tiles = Enumerable.Range(0, 200).Select(_ => rules.Draw(null)).GroupBy(t => t.target).ToDictionary(g => g.Key, g => g.Select(t => t.stimulusTile).Distinct().OrderBy(t => t).ToArray());
-        CollectionAssert.AreEqual(new[] { "tile02" }, tiles[TargetWords.Left]);
-        CollectionAssert.AreEqual(new[] { "tile03", "tile10" }, tiles[TargetWords.Right]);
+        CollectionAssert.AreEqual(new[] { "tile06" }, tiles[TargetWords.Left]);
+        CollectionAssert.AreEqual(new[] { "tile03", "tile22" }, tiles[TargetWords.Right]);
         Fixture.Rules(both);
     }
 
     [TestMethod]
     public void AConditionsBadTileOrTargetIsSaidOnceHoweverManyCombinationsItHas()
     {
-        var refusal = Fixture.Refusal(Fixture.Text(@"visualStimulus.tile: \[tile10\]", "visualStimulus.tile: [tile99], visualStimulus.red: [0, 64, 128, 255]"));
+        var refusal = Fixture.Refusal(Fixture.Text(@"visualStimulus.tile: \[tile22\]", "visualStimulus.tile: [tile99], visualStimulus.red: [0, 64, 128, 255]"));
         Assert.AreEqual(1, Regex.Matches(refusal, "tile99").Count, refusal);
         StringAssert.Contains(refusal, "trialConditions[1] (right): visualStimulus.tile tile99 is not a tile");
         var noRight = new ArenaLayout(Fixture.Arena.TileList, "left");
-        var target = Fixture.Refusal(Fixture.Text(@"visualStimulus.tile: \[tile10\]", "visualStimulus.tile: [tile10], visualStimulus.red: [0, 64, 128, 255]"), noRight);
+        var target = Fixture.Refusal(Fixture.Text(@"visualStimulus.tile: \[tile22\]", "visualStimulus.tile: [tile22], visualStimulus.red: [0, 64, 128, 255]"), noRight);
         Assert.AreEqual(1, Regex.Matches(target, "target right has no entry").Count, target);
     }
 
@@ -165,7 +165,7 @@ public class TrialRulesTests
         CollectionAssert.AreEqual(trials.Select(t => t.target + t.itiSeconds).ToList(), copies.Select(t => t.target + t.itiSeconds).ToList());
         foreach (var t in trials)
         {
-            Assert.AreEqual(t.target == TargetWords.Left ? "tile02" : "tile10", t.stimulusTile);
+            Assert.AreEqual(t.target == TargetWords.Left ? "tile06" : "tile22", t.stimulusTile);
             Assert.AreEqual(t.target, t.trialType);
             Assert.AreEqual(t.target == TargetWords.Left ? 0 : 1, t.trialConditionId);
             Assert.AreEqual(3.0, t.rewardOfferedUl);

@@ -243,3 +243,11 @@ def test_the_dwell_column_is_nan_where_there_is_no_start_tile():
     # The lab's convention for an unused value: NaN, checked by coen_rigs.trial_log from nanWhen.
     columns = yaml.safe_load((ROOT / "schemas" / "trial-columns.yml").read_text(encoding="utf-8"))
     assert columns["startZoneDwellSeconds"]["nanWhen"] == {"column": "startZoneTile", "equals": None}
+
+
+def test_the_readme_names_the_tiles_the_task_file_lights():
+    # The README says which tiles the starter stages light (they must be the rig's spoutTiles); the shipped task file's conditions must say the same.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    named = {side: tile for tile, side in re.findall(r"(tile\d+) (left|right)", readme)}
+    for condition in _data()["trialConditions"]:
+        assert named[condition["set"]["target"]] == condition["set"]["visualStimulus.tile"][0]
