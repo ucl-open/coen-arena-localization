@@ -49,7 +49,7 @@ class VisualStimulus(TaskBlock):
     stimulusBlue)."""
 
     tile: Many[TileName] = Field(
-        default=["tile02"],
+        default=["tile06"],
         description=(
             "The floor tile lit at the stimulus, by its name in rig.yml's ledArena.main.tiles (checked at Go). Every trial condition sets its own "
             "with its target (a cue: it need not be the spout's tile), so the task's is a fallback no trial draws"
